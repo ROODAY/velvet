@@ -162,16 +162,13 @@ enum Msg {
     Sync(SyncConfig, bool, oneshot::Sender<Result<SyncOutcome>>),
     SetTz(Tz, oneshot::Sender<Result<()>>),
     /// Destroys the storage and starts over. With `keep_data` the records are
-    /// re-imported as new, unsynced operations; without, the pending upload
-    /// marker is dropped too ([`Engine::clear`]).
+    /// re-imported as new, unsynced operations.
     Wipe {
         keep_data: bool,
         reply: oneshot::Sender<Result<()>>,
     },
-    /// Rebuild, then sync (see [`Engine::upload_to_server`]).
+    /// [`Engine::upload_to_server`].
     Upload(SyncConfig, oneshot::Sender<Result<SyncOutcome>>),
-    /// The pending upload's server (see [`Engine::pending_upload`]).
-    PendingUpload(oneshot::Sender<Result<Option<String>>>),
     /// Probes the key and counts both sides (see [`Engine::check_join`]).
     CheckJoin(SyncConfig, Option<Uuid>, oneshot::Sender<Result<JoinCheck>>),
     /// The whole join, run in the owner so no command interleaves.
@@ -339,45 +336,20 @@ impl Engine {
         rx.await.map_err(|_| stopped())?
     }
 
-    /// Uploads everything on this device to `cfg`'s server as a new history:
-    /// the `wipe(keep_data = true)` rebuild (every live record becomes a new
-    /// unsynced operation; undo history and trashed records are dropped),
-    /// then a sync. For moving to a server that doesn't have the account,
-    /// where a plain sync would upload only unsynced changes, if any. A
-    /// failed sync leaves the rebuilt data on this device, so syncing again
-    /// finishes the upload.
+    /// Fills `cfg`'s account, which has no tasks, with all that this device has,
+    /// deleted tasks included, with the times of their changes. If that fails,
+    /// this device is as it was before: it can still sync its old account, and
+    /// this or [`Engine::join`] goes on where it stopped, also after a restart.
     ///
-    /// First probes the server for the account. Unless it answers "no data"
-    /// (`ServerProbe::NoData`) nothing is rebuilt, so other devices' tasks
-    /// on the server are never replaced: "has data" is `InvalidInput` ("this
-    /// server already has data for your account; use join instead"),
-    /// unreachable is `SyncUnreachable`, refused is `SyncRejected`, and
-    /// anything else `InvalidInput("not a sync server")`.
-    ///
-    /// Before the rebuild it records the server as this device's pending
-    /// upload ([`Engine::pending_upload`]), kept outside the replica, and
-    /// clears it after the first successful sync there. Until then a sync or
-    /// join to that server runs this again (see `upload_store`), and one to
-    /// any other server is refused with [`VelvetError::UploadPending`]: the
-    /// rebuilt replica must never be synced to a server that has the
-    /// account's history. Joining with `JoinMode::KeepRemote` drops the
-    /// rebuilt replica and the marker.
+    /// Nothing is ever merged into tasks from elsewhere: "has data" is
+    /// `InvalidInput` ("this server already has data for your account; use join
+    /// instead"), unless this device put it there in a try before. Unreachable
+    /// is `SyncUnreachable`, refused is `SyncRejected`, and anything else
+    /// `InvalidInput("not a sync server")`.
     pub async fn upload_to_server(&self, cfg: SyncConfig) -> Result<SyncOutcome> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .unbounded_send(Msg::Upload(cfg, tx))
-            .map_err(|_| stopped())?;
-        rx.await.map_err(|_| stopped())?
-    }
-
-    /// The server an unfinished [`Engine::upload_to_server`] is for, if any
-    /// (its normalized URL). While there is one, syncs and joins to that
-    /// server retry the upload, and to any other server are refused with
-    /// [`VelvetError::UploadPending`].
-    pub async fn pending_upload(&self) -> Result<Option<String>> {
-        let (tx, rx) = oneshot::channel();
-        self.tx
-            .unbounded_send(Msg::PendingUpload(tx))
             .map_err(|_| stopped())?;
         rx.await.map_err(|_| stopped())?
     }
@@ -391,13 +363,10 @@ impl Engine {
         rx.await.map_err(|_| stopped())?
     }
 
-    /// Destroys the storage and reopens it empty, keeping the time zone, and
-    /// drops the pending upload marker ([`Engine::pending_upload`]): this
+    /// Destroys the storage and reopens it empty, keeping the time zone: this
     /// device holds nothing afterwards, unsynced changes included. If the
-    /// wipe fails, the old store stays open (marker included) and the error
-    /// is returned; if the wipe succeeds but dropping the marker fails, the
-    /// replica is empty, the marker stays and that error is returned (a
-    /// retry finishes it). Always publishes when the wipe succeeds.
+    /// wipe fails, the old store stays open and the error is returned. Always
+    /// publishes when the wipe succeeds.
     pub async fn clear(&self) -> Result<()> {
         self.wipe(false).await
     }
@@ -448,17 +417,17 @@ impl Engine {
     /// isn't this replica's ([`VelvetError::HistoryMismatch`]), the mode runs
     /// as it would for another account.
     ///
+    /// An account without tasks is filled with this device's, as
+    /// [`Engine::upload_to_server`] does it, which also goes on with an
+    /// upload that stopped.
+    ///
     /// `JoinMode::Rejoin` goes on with the same account after its history was
     /// replaced (a new key, or a move to another server: `HistoryMismatch`):
     /// [`Engine::sync_own`]. Neither side loses anything: what is missing there
-    /// and wasn't deleted is put back. Refused before anything changes: a server
-    /// with no data for the account (`InvalidInput` with
-    /// [`crate::join::NO_TASKS`]), and an account that holds none of the tasks
-    /// this device synced (`HistoryMismatch` with
-    /// [`crate::join::OTHER_TASKS`]), unless it is known to be the same. While an
-    /// upload is pending ([`Engine::pending_upload`]) it is refused with
-    /// [`VelvetError::UploadPending`]: the choices then are retrying the upload
-    /// or `JoinMode::KeepRemote`.
+    /// and wasn't deleted is put back. Refused before anything changes: an
+    /// account with other tasks and none of those this device synced
+    /// (`HistoryMismatch` with [`crate::join::OTHER_TASKS`]), unless it is known
+    /// to be the same.
     pub async fn join(
         &self,
         cfg: SyncConfig,
@@ -513,7 +482,6 @@ impl Engine {
             || async { Ok(taskchampion::storage::inmemory::InMemoryStorage::new()) },
             // Memory is replaced by the factory alone.
             |_| async { Ok(false) },
-            PendingSlot::memory(),
             Journal::Memory,
         )
         .await
@@ -523,7 +491,6 @@ impl Engine {
     #[cfg(feature = "native")]
     pub async fn open_sqlite(dir: std::path::PathBuf, cfg: EngineConfig) -> Result<Engine> {
         let wipe_dir = dir.clone();
-        let pending = PendingSlot::File(dir.join(PENDING_UPLOAD_FILE));
         let journal = Journal::File(dir.join(JOURNAL_FILE));
         // A crash in the middle of a wipe leaves backups behind: settle them
         // before opening.
@@ -545,7 +512,6 @@ impl Engine {
                 }
             },
             move |step| sqlite_wipe(wipe_dir.clone(), step),
-            pending,
             journal,
         )
         .await
@@ -556,7 +522,6 @@ impl Engine {
     pub async fn open_indexeddb(db_name: &str, cfg: EngineConfig) -> Result<Engine> {
         let name = db_name.to_string();
         let wipe_name = name.clone();
-        let pending = PendingSlot::Idb(format!("{name}-upload-pending"));
         let journal = Journal::Idb(format!("{name}-sync-journal"));
         // A wipe that never finished left a backup: put it back first.
         idb_wipe::recover(&name).await?;
@@ -576,7 +541,6 @@ impl Engine {
                     }
                 }
             },
-            pending,
             journal,
         )
         .await
@@ -588,13 +552,7 @@ impl Engine {
     /// `make` opens the storage and may be called again after a wipe; `wipe`
     /// destroys the stored data while no store is open on it (it does nothing
     /// for storage that `make` creates empty each time).
-    async fn start<S, F, Fut, W, WFut>(
-        tz: Tz,
-        make: F,
-        wipe: W,
-        pending: PendingSlot,
-        journal: Journal,
-    ) -> Result<Engine>
+    async fn start<S, F, Fut, W, WFut>(tz: Tz, make: F, wipe: W, journal: Journal) -> Result<Engine>
     where
         S: Storage + 'static,
         F: Fn() -> Fut + MaybeSend + 'static,
@@ -605,12 +563,9 @@ impl Engine {
         let (tx, rx) = mpsc::unbounded();
         let (ready_tx, ready_rx) = oneshot::channel::<Result<Arc<Shared>>>();
         #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(run_owner(
-            make, wipe, pending, journal, tz, rx, ready_tx,
-        ));
+        wasm_bindgen_futures::spawn_local(run_owner(make, wipe, journal, tz, rx, ready_tx));
         #[cfg(not(target_arch = "wasm32"))]
-        let thread =
-            spawn_thread(move || run_owner(make, wipe, pending, journal, tz, rx, ready_tx))?;
+        let thread = spawn_thread(move || run_owner(make, wipe, journal, tz, rx, ready_tx))?;
         let shared = ready_rx.await.map_err(|_| stopped())??;
         #[cfg(all(test, feature = "native"))]
         {
@@ -677,7 +632,6 @@ fn spawn_thread<Fut: Future<Output = ()>>(
 async fn run_owner<S, F, Fut, W, WFut>(
     make: F,
     wipe: W,
-    pending: PendingSlot,
     journal: Journal,
     tz: Tz,
     rx: mpsc::UnboundedReceiver<Msg>,
@@ -698,7 +652,7 @@ async fn run_owner<S, F, Fut, W, WFut>(
             store.keep_journal(journal, false).await;
             let shared = Arc::new(Shared::new(store.index_arc()));
             let _ = ready_tx.send(Ok(shared.clone()));
-            owner_loop(store, rx, shared, &make, &wipe, &pending).await;
+            owner_loop(store, rx, shared, &make, &wipe).await;
         }
         Err(e) => {
             let _ = ready_tx.send(Err(e));
@@ -713,7 +667,6 @@ async fn owner_loop<S, F, Fut, W, WFut>(
     shared: Arc<Shared>,
     make: &F,
     wipe: &W,
-    pending: &PendingSlot,
 ) where
     S: Storage,
     F: Fn() -> Fut,
@@ -766,33 +719,12 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                 let _ = reply.send(out);
             }
             Msg::Sync(cfg, own, reply) => {
-                let out = match pending.read().await {
-                    Ok(None) if own => store.sync_own(&cfg).await,
-                    Ok(None) => store.sync(&cfg).await,
-                    Ok(Some(p)) if marker_server(&p.url) == marker_server(&cfg.url) => {
-                        let (reopened, out) = upload_store(store, &cfg, pending, make, wipe).await;
-                        match reopened {
-                            Some(s) => store = s,
-                            None => {
-                                let _ = reply.send(out);
-                                return;
-                            }
-                        }
-                        out
-                    }
-                    Ok(Some(p)) => Err(VelvetError::UploadPending(marker_server(&p.url))),
-                    Err(e) => Err(e),
+                let out = match own {
+                    true => store.sync_own(&cfg).await,
+                    false => store.sync(&cfg).await,
                 };
                 publish(&store, false);
                 let _ = reply.send(out);
-            }
-            Msg::PendingUpload(reply) => {
-                let _ = reply.send(
-                    pending
-                        .read()
-                        .await
-                        .map(|p| p.map(|p| marker_server(&p.url))),
-                );
             }
             Msg::SetTz(tz, reply) => {
                 let out = store.set_tz(tz).await;
@@ -820,16 +752,9 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                 let _ = reply.send(store.num_local_operations().await);
             }
             Msg::Upload(cfg, reply) => {
-                let (reopened, out) = upload_store(store, &cfg, pending, make, wipe).await;
-                match reopened {
-                    Some(s) => store = s,
-                    None => {
-                        let _ = reply.send(out);
-                        return;
-                    }
-                }
-                // A rebuild replaced the store: publish as a wipe does.
-                publish(&store, out.is_ok());
+                let out = upload_to(&mut store, &cfg).await;
+                store.release_connection();
+                publish(&store, false);
                 let _ = reply.send(out);
             }
             Msg::CheckJoin(cfg, last, reply) => {
@@ -844,27 +769,11 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                 fail,
                 reply,
             } => {
-                // An unfinished upload: only "use the server's tasks" (which
-                // drops the rebuilt replica) may go to any server; anything
-                // else retries the upload to its server, or is refused.
-                let (reopened, out) = match pending.read().await {
-                    Err(e) => (Some(store), Err(e)),
-                    // Refused while an upload is pending (see `rejoin_store`).
-                    Ok(_) if mode == Some(JoinMode::Rejoin) => {
-                        let out = rejoin_store(&mut store, &cfg, last, pending).await;
-                        (Some(store), out)
-                    }
-                    Ok(None) => join_store(store, &cfg, last, mode, fail, make, wipe, None).await,
-                    Ok(Some(_)) if mode == Some(JoinMode::KeepRemote) => {
-                        join_store(store, &cfg, last, mode, fail, make, wipe, Some(pending)).await
-                    }
-                    Ok(Some(p)) if marker_server(&p.url) == marker_server(&cfg.url) => {
-                        upload_store(store, &cfg, pending, make, wipe).await
-                    }
-                    Ok(Some(p)) => (
-                        Some(store),
-                        Err(VelvetError::UploadPending(marker_server(&p.url))),
-                    ),
+                let (reopened, out) = if mode == Some(JoinMode::Rejoin) {
+                    let out = rejoin_store(&mut store, &cfg, last).await;
+                    (Some(store), out)
+                } else {
+                    join_store(store, &cfg, last, mode, fail, make, wipe).await
                 };
                 match reopened {
                     Some(s) => store = s,
@@ -880,12 +789,6 @@ async fn owner_loop<S, F, Fut, W, WFut>(
             Msg::Wipe { keep_data, reply } => {
                 let (reopened, out) = wipe_store(store, keep_data, make, wipe, Body::None).await;
                 let wiped = out.is_ok();
-                // An empty replica has nothing to upload: a marker left
-                // behind would refuse syncs elsewhere and re-run the upload.
-                let out = match out {
-                    Ok(()) if !keep_data => pending.write(None).await,
-                    out => out,
-                };
                 match reopened {
                     Some(s) => store = s,
                     None => {
@@ -921,7 +824,7 @@ async fn check_join<S: Storage>(
 ) -> Result<JoinCheck> {
     let remote = store.probe_remote(cfg).await?;
     let (own_has, local_tasks) = store.own_summary(&remote.record_uuids).await?;
-    let same_account = is_own(store, cfg, last, &remote).await?;
+    let same_account = is_own(store, cfg, last, &remote).await? || store.began_upload(cfg).await?;
     Ok(JoinCheck {
         ask: !same_account && remote.has_data && own_has,
         same_account,
@@ -943,11 +846,6 @@ fn inject(fail: Option<&'static str>, at: &str) -> Result<()> {
 ///
 /// Retries: callers pass the same `mode` and `last` again. A mode that is not
 /// needed (no question) is ignored, except `KeepRemote`.
-///
-/// With `discard` (a `KeepRemote` join while an upload is pending) the
-/// question is not asked: this replica, rebuilt for the upload, is always
-/// discarded, as long as the server has the account's data, and the pending
-/// upload is cleared once it is.
 #[allow(clippy::too_many_arguments)] // the join's inputs plus the owner's storage hooks
 async fn join_store<S, F, Fut, W, WFut>(
     mut store: Store<S>,
@@ -957,7 +855,6 @@ async fn join_store<S, F, Fut, W, WFut>(
     fail: Option<&'static str>,
     make: &F,
     wipe: &W,
-    discard: Option<&PendingSlot>,
 ) -> (Option<Store<S>>, Result<SyncOutcome>)
 where
     S: Storage,
@@ -989,6 +886,14 @@ where
             }
             Err(e) => return (Some(store), Err(e)),
         }
+        match store.began_upload(cfg).await {
+            Ok(false) => {}
+            Ok(true) => {
+                let out = store.upload(cfg).await;
+                return (Some(store), out);
+            }
+            Err(e) => return (Some(store), Err(e)),
+        }
     }
     // Its settings would be written here as schema 2, which no longer opens.
     if remote.meta.as_ref().is_some_and(|m| m.schema == 2) {
@@ -998,20 +903,28 @@ where
         Ok(own) => has_data(&own),
         Err(e) => return (Some(store), Err(e)),
     };
-    if discard.is_some() && !remote.has_data {
-        return (
-            Some(store),
-            Err(VelvetError::InvalidInput(
-                "this server has no tasks for your account: retry the upload instead".into(),
-            )),
-        );
+    let empty = remote.record_uuids.is_empty() && remote.meta.is_none();
+    if empty || (own_has && !remote.has_data) {
+        let mut out = store.upload(cfg).await;
+        // The account's settings win, as below.
+        if let (Ok(uploaded), Some(meta)) = (&mut out, &remote.meta) {
+            let settled = match store.write_meta(meta).await {
+                Ok(()) => store.sync(cfg).await,
+                Err(e) => Err(e),
+            };
+            match settled {
+                Ok(_) => uploaded.changed = *store.index_arc() != *before,
+                Err(e) => out = Err(e),
+            }
+        }
+        return (Some(store), out);
     }
     // The question is only asked when both sides have data; otherwise there
     // is nothing to choose and `mode` is ignored. Except for keep-remote: what
     // is here may be older copies of the server's tasks with unsent edits,
     // which would upload.
     let keep_remote = mode == Some(JoinMode::KeepRemote) && remote.has_data;
-    let mode = if discard.is_some() || keep_remote {
+    let mode = if keep_remote {
         Some(JoinMode::KeepRemote)
     } else if remote.has_data && own_has {
         match mode {
@@ -1099,11 +1012,6 @@ where
     if replaces {
         let body = Body::Pull { cfg, fail };
         let (reopened, out) = wipe_store(store, true, make, wipe, body).await;
-        // The rebuilt replica is gone: nothing is pending any more.
-        let out = match (out, discard) {
-            (Ok(()), Some(slot)) => slot.write(None).await,
-            (out, _) => out,
-        };
         return match reopened {
             Some(s) => {
                 let out = out.map(|()| changed(&s));
@@ -1157,12 +1065,6 @@ where
         if let Err(e) = out {
             return (Some(store), Err(e));
         }
-        // The rebuilt replica is gone: nothing is pending any more.
-        if let (Some(slot), false) = (discard, keep)
-            && let Err(e) = slot.write(None).await
-        {
-            return (Some(store), Err(e));
-        }
         if let Err(e) = inject(fail, "after_wipe") {
             return (Some(store), Err(e));
         }
@@ -1170,8 +1072,7 @@ where
     let fixed = match mode {
         Some(JoinMode::Merge) => store.merge_fixup(&remote).await,
         // Write the account's meta first so its fresh timestamps beat this
-        // device's defaults. (An empty server has none: this device's meta
-        // uploads.)
+        // device's defaults.
         _ => match &remote.meta {
             Some(meta) => store.write_meta(meta).await,
             None => Ok(()),
@@ -1184,41 +1085,17 @@ where
     (Some(store), out)
 }
 
-/// The URL as [`crate::sync::ServerUrl::parse`] normalizes it (or as given,
-/// when it isn't valid: syncing it then fails on its own).
-fn normalized(url: &str) -> String {
-    crate::sync::ServerUrl::parse(url)
-        .map(|u| u.as_str().to_string())
-        .unwrap_or_else(|_| url.to_string())
-}
-
-/// The server a pending upload is recorded and compared by: the normalized
-/// URL without a session's `/s/<token>`, so the marker never holds a token
-/// and a new sign-in (a new token) still matches it. A marker written
-/// before this, with no `/s/`, is unchanged.
-fn marker_server(url: &str) -> String {
-    crate::sync::server_of(&normalized(url))
-}
-
 /// A join with `JoinMode::Rejoin` (see [`Engine::join`]).
 async fn rejoin_store<S: Storage>(
     store: &mut Store<S>,
     cfg: &SyncConfig,
     last: Option<Uuid>,
-    pending: &PendingSlot,
 ) -> Result<SyncOutcome> {
-    use crate::sync::{ServerProbe, ServerUrl, probe};
-    // The replica is the one `upload_store` rebuilt, for another server. The
-    // choices are retrying the upload or keep-remote.
-    if let Some(p) = pending.read().await? {
-        return Err(VelvetError::UploadPending(marker_server(&p.url)));
-    }
-    let server = ServerUrl::parse(&cfg.url)?;
-    if probe(&server, cfg.client_id).await == ServerProbe::NoData {
-        return Err(VelvetError::InvalidInput(crate::join::NO_TASKS.into()));
-    }
     let remote = store.probe_remote(cfg).await?;
     if !is_own(store, cfg, last, &remote).await? {
+        if !remote.has_data || store.began_upload(cfg).await? {
+            return store.upload(cfg).await;
+        }
         // The live tasks this device synced: if the account has none of them,
         // it holds other tasks.
         let ops = store.unsynced_operations().await?;
@@ -1243,247 +1120,20 @@ async fn rejoin_store<S: Storage>(
     store.sync_own(cfg).await
 }
 
-/// An [`Engine::upload_to_server`] that hasn't finished.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct PendingUpload {
-    /// The server the replica was rebuilt for ([`marker_server`]).
-    url: String,
-    /// The first version the upload added there, once the server accepted
-    /// it, even if the sync failed afterwards.
-    #[serde(default)]
-    first_version: Option<Uuid>,
-}
-
-/// The file next to the SQLite database that holds the pending upload.
-#[cfg(feature = "native")]
-const PENDING_UPLOAD_FILE: &str = "upload-pending.json";
-
 /// What the syncs of the replica beside it brought and sent (see
 /// [`crate::store::journal`]).
 #[cfg(feature = "native")]
 const JOURNAL_FILE: &str = "sync-journal.jsonl";
 
-/// Where the pending upload is kept: beside the replica, never in it (the
-/// replica's records sync to other devices, and a wipe replaces it). Only the
-/// owner task touches it.
-enum PendingSlot {
-    /// In-memory engines: for the engine's lifetime.
-    Memory(Mutex<Option<PendingUpload>>),
-    /// A JSON file beside the SQLite database.
-    #[cfg(feature = "native")]
-    File(std::path::PathBuf),
-    /// An IndexedDB database of its own (named here).
-    #[cfg(target_arch = "wasm32")]
-    Idb(String),
-}
-
-impl PendingSlot {
-    fn memory() -> PendingSlot {
-        PendingSlot::Memory(Mutex::new(None))
-    }
-
-    async fn read(&self) -> Result<Option<PendingUpload>> {
-        let json = match self {
-            PendingSlot::Memory(m) => {
-                return Ok(m.lock().unwrap_or_else(|e| e.into_inner()).clone());
-            }
-            #[cfg(feature = "native")]
-            PendingSlot::File(path) => match std::fs::read_to_string(path) {
-                Ok(s) => s,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                Err(e) => {
-                    return Err(VelvetError::Storage(format!(
-                        "cannot read {}: {e}",
-                        path.display()
-                    )));
-                }
-            },
-            #[cfg(target_arch = "wasm32")]
-            PendingSlot::Idb(name) => match idb_pending::read(name).await? {
-                Some(s) => s,
-                None => return Ok(None),
-            },
-        };
-        serde_json::from_str(&json)
-            .map(Some)
-            .map_err(|e| VelvetError::Corrupt(format!("pending upload record: {e}")))
-    }
-
-    async fn write(&self, value: Option<&PendingUpload>) -> Result<()> {
-        let json = value.map(|v| serde_json::to_string(v).expect("pending upload serializes"));
-        match self {
-            PendingSlot::Memory(m) => {
-                *m.lock().unwrap_or_else(|e| e.into_inner()) = value.cloned();
-                Ok(())
-            }
-            #[cfg(feature = "native")]
-            PendingSlot::File(path) => {
-                let io = |what: &str, p: &std::path::Path, e: std::io::Error| {
-                    VelvetError::Storage(format!("cannot {what} {}: {e}", p.display()))
-                };
-                match json {
-                    None => fs_retry(|| std::fs::remove_file(path))
-                        .await
-                        .map_err(|e| io("remove", path, e)),
-                    Some(json) => {
-                        // Written aside, then renamed over: never half a record.
-                        let tmp = path.with_extension("json.tmp");
-                        if let Some(dir) = path.parent() {
-                            std::fs::create_dir_all(dir).map_err(|e| io("create", dir, e))?;
-                        }
-                        let mut file =
-                            std::fs::File::create(&tmp).map_err(|e| io("create", &tmp, e))?;
-                        std::io::Write::write_all(&mut file, json.as_bytes())
-                            .and_then(|()| file.sync_all())
-                            .map_err(|e| io("write", &tmp, e))?;
-                        drop(file);
-                        fs_retry(|| std::fs::rename(&tmp, path))
-                            .await
-                            .map_err(|e| io("write", path, e))
-                    }
-                }
-            }
-            #[cfg(target_arch = "wasm32")]
-            PendingSlot::Idb(name) => idb_pending::write(name, json.as_deref()).await,
-        }
-    }
-}
-
-/// [`Engine::upload_to_server`], and every sync or join (other than
-/// `KeepRemote`) to the server of a pending upload, which is a retry of it.
-///
-/// - The probe answers "no data": the pending upload is recorded (before the
-///   rebuild, so a failure anywhere after leaves it set), the replica is
-///   rebuilt (`wipe(keep_data = true)`) and synced. Success clears it.
-/// - The probe answers "has data" while this upload is pending: the history
-///   there may be this device's own upload, which got there before the sync
-///   failed. Then a plain sync is safe and finishes the upload (see
-///   [`own_upload_there`]); otherwise it is refused, so the rebuilt replica
-///   is never synced over another history.
-/// - Anything else is refused before anything changes
-///   ([`crate::sync::upload_refusal`]).
-async fn upload_store<S, F, Fut, W, WFut>(
-    store: Store<S>,
-    cfg: &SyncConfig,
-    slot: &PendingSlot,
-    make: &F,
-    wipe: &W,
-) -> (Option<Store<S>>, Result<SyncOutcome>)
-where
-    S: Storage,
-    F: Fn() -> Fut,
-    Fut: Future<Output = Result<S>>,
-    W: Fn(WipeStep) -> WFut,
-    WFut: Future<Output = Result<bool>>,
-{
+/// [`Engine::upload_to_server`].
+async fn upload_to<S: Storage>(store: &mut Store<S>, cfg: &SyncConfig) -> Result<SyncOutcome> {
     use crate::sync::{ServerProbe, ServerUrl, probe, upload_refusal};
-    let mut store = store;
-    let server = match ServerUrl::parse(&cfg.url) {
-        Ok(s) => s,
-        Err(e) => return (Some(store), Err(e)),
-    };
-    let url = marker_server(server.as_str());
-    let pending = match slot.read().await {
-        Ok(p) => p.filter(|p| marker_server(&p.url) == url),
-        Err(e) => return (Some(store), Err(e)),
-    };
-    let before = store.index_arc();
-    match probe(&server, cfg.client_id).await {
+    match probe(&ServerUrl::parse(&cfg.url)?, cfg.client_id).await {
         ServerProbe::NoData => {}
-        ServerProbe::HasData if pending.is_some() => {
-            let pending = pending.expect("checked above");
-            let own = own_upload_there(&mut store, cfg, &pending).await;
-            let out = match own {
-                Ok(true) => match store.sync(cfg).await {
-                    Ok(o) => slot.write(None).await.map(|()| o),
-                    Err(e) => Err(e),
-                },
-                Ok(false) => Err(upload_refusal(ServerProbe::HasData)),
-                Err(e) => Err(e),
-            };
-            return (Some(store), out);
-        }
-        other => return (Some(store), Err(upload_refusal(other))),
+        ServerProbe::HasData if store.began_upload(cfg).await? => {}
+        other => return Err(upload_refusal(other)),
     }
-    let mark = PendingUpload {
-        url,
-        first_version: None,
-    };
-    if let Err(e) = slot.write(Some(&mark)).await {
-        return (Some(store), Err(e));
-    }
-    // Its other devices may come with the same tasks.
-    let body = match store.everything().await {
-        Ok(all) => Body::Upload(all),
-        Err(e) => return (Some(store), Err(e)),
-    };
-    let (reopened, out) = wipe_store(store, true, make, wipe, body).await;
-    let mut store = match reopened {
-        Some(s) => s,
-        None => {
-            return (
-                None,
-                out.map(|()| SyncOutcome {
-                    changed: true,
-                    sent: false,
-                    put_back: 0,
-                    left_out: 0,
-                }),
-            );
-        }
-    };
-    // A failed rebuild leaves the marker: the retry rebuilds again.
-    if let Err(e) = out {
-        return (Some(store), Err(e));
-    }
-    let (out, first) = store.sync_recording(cfg).await;
-    let noted = match (&out, first) {
-        (Ok(_), _) => slot.write(None).await,
-        (Err(_), Some(v)) => {
-            let mark = PendingUpload {
-                first_version: Some(v),
-                ..mark
-            };
-            slot.write(Some(&mark)).await
-        }
-        (Err(_), None) => Ok(()),
-    };
-    let out = out.and_then(|o| {
-        noted.map(|()| SyncOutcome {
-            changed: *store.index_arc() != *before,
-            sent: o.sent,
-            put_back: 0,
-            left_out: 0,
-        })
-    });
-    (Some(store), out)
-}
-
-/// Whether the account's history on `cfg`'s server is this device's own
-/// pending upload, so a plain sync of this replica there is safe:
-/// - the replica has no unsynced operations: the sync can only pull, and
-///   TaskChampion refuses a history that doesn't continue the replica's base
-///   (the upload finished, but the marker wasn't cleared); or
-/// - the first version there is the one this device's upload added (noted
-///   when the server accepted it): the sync replays this device's own
-///   operations, then sends the rest (the sync failed after that version,
-///   e.g. on the snapshot or a later batch).
-///
-/// When the server's reply to that first version was lost, the version is
-/// unknown, and the answer is `false`: "Use the server's tasks" then gets
-/// the uploaded tasks back.
-async fn own_upload_there<S: Storage>(
-    store: &mut Store<S>,
-    cfg: &SyncConfig,
-    pending: &PendingUpload,
-) -> Result<bool> {
-    if !store.has_unsynced_ops().await? {
-        return Ok(true);
-    }
-    match pending.first_version {
-        Some(v) => Ok(crate::sync::first_version(cfg).await? == Some(v)),
-        None => Ok(false),
-    }
+    store.upload(cfg).await
 }
 
 /// What to do on the fresh store between the wipe's `Begin` and `Commit`.
@@ -1499,9 +1149,6 @@ enum Body<'a> {
         meta: &'a MetaRecord,
         fail: Option<&'static str>,
     },
-    /// This device's records, to be sent with their times to an empty account
-    /// ([`Store::everything`]).
-    Upload(taskchampion::Operations),
     /// Take the account's data in place of this device's. As with keep-local,
     /// a failure rolls back to the original replica; the error stays the
     /// sync's own.
@@ -1555,9 +1202,7 @@ where
         let storage = make().await?;
         let mut fresh = match body {
             // No meta record of its own: nothing may upload on the pull.
-            Body::KeepLocal { .. } | Body::Upload(_) | Body::Pull { .. } => {
-                Store::open_bare(storage, tz).await?
-            }
+            Body::KeepLocal { .. } | Body::Pull { .. } => Store::open_bare(storage, tz).await?,
             Body::None => Store::open_readable(storage, tz).await?,
         };
         fresh.hand_connection(connection);
@@ -1584,7 +1229,6 @@ where
                 fresh.sync(cfg).await?;
                 inject(fail, "after_push")?;
             }
-            Body::Upload(all) => fresh.commit_as_is(all).await?,
             Body::Pull { cfg, fail } => {
                 inject(fail, "after_wipe")?;
                 fresh.sync(cfg).await?;
@@ -1738,9 +1382,10 @@ const SQLITE_FILES: [&str; 4] = [
 const BACKUP_SUFFIX: &str = ".prio-wipe-bak";
 
 /// Every file [`Engine::open_sqlite`] may keep in its directory: the SQLite
-/// database and its auxiliary files, a wipe's backups and marker, and the
-/// pending-upload record and the sync journal with their temporary files. For removing a device's
-/// data (`velvet logout --remove-data`) without listing them anywhere else.
+/// database and its auxiliary files, a wipe's backups and marker, and the sync
+/// journal with its temporary file; and what Velvet 0.14 noted about an upload.
+/// For removing a device's data (`velvet logout --remove-data`) without listing
+/// them anywhere else.
 #[cfg(feature = "native")]
 pub fn sqlite_data_files() -> Vec<String> {
     SQLITE_FILES
@@ -1749,9 +1394,8 @@ pub fn sqlite_data_files() -> Vec<String> {
         .chain(SQLITE_FILES.iter().map(|f| format!("{f}{BACKUP_SUFFIX}")))
         .chain([
             WIPE_MARKER.to_string(),
-            PENDING_UPLOAD_FILE.to_string(),
-            // `PendingSlot::File` writes it aside, then renames it over.
-            format!("{PENDING_UPLOAD_FILE}.tmp"),
+            "upload-pending.json".to_string(),
+            "upload-pending.json.tmp".to_string(),
             JOURNAL_FILE.to_string(),
             // Written aside when it is made shorter.
             JOURNAL_FILE.replace("jsonl", "tmp"),
@@ -2172,74 +1816,6 @@ mod idb_wipe {
     /// At open: settle whatever an interrupted wipe left behind.
     pub(super) async fn recover(name: &str) -> Result<()> {
         restore(name).await
-    }
-}
-
-/// The pending upload in IndexedDB: one string under one key, in a
-/// database of its own, so the wipe (which copies and clears the replica's
-/// database) never touches it. Every connection is closed after use.
-#[cfg(target_arch = "wasm32")]
-mod idb_pending {
-    use crate::error::{Result, VelvetError};
-    use wasm_bindgen::JsValue;
-
-    const STORE: &str = "pending";
-    const KEY: &str = "upload";
-
-    fn fail(what: &str) -> impl Fn(idb::Error) -> VelvetError + '_ {
-        move |e| VelvetError::Storage(format!("IndexedDB pending upload {what}: {e}"))
-    }
-
-    async fn open(name: &str) -> Result<idb::Database> {
-        let f = fail("open");
-        let mut req = idb::Factory::new()
-            .map_err(&f)?
-            .open(name, Some(1))
-            .map_err(&f)?;
-        req.on_upgrade_needed(|ev| {
-            use idb::event::DatabaseEvent;
-            if let Ok(db) = ev.database() {
-                let _ = db.create_object_store(STORE, idb::ObjectStoreParams::new());
-            }
-        });
-        req.await.map_err(&f)
-    }
-
-    pub(super) async fn read(name: &str) -> Result<Option<String>> {
-        let f = fail("read");
-        let db = open(name).await?;
-        let got = async {
-            let tx = db.transaction(&[STORE], idb::TransactionMode::ReadOnly)?;
-            let v = tx.object_store(STORE)?.get(JsValue::from_str(KEY))?.await?;
-            tx.await?;
-            Ok::<_, idb::Error>(v)
-        }
-        .await;
-        db.close();
-        Ok(got.map_err(&f)?.and_then(|v| v.as_string()))
-    }
-
-    pub(super) async fn write(name: &str, value: Option<&str>) -> Result<()> {
-        let f = fail("write");
-        let db = open(name).await?;
-        let done = async {
-            let tx = db.transaction(&[STORE], idb::TransactionMode::ReadWrite)?;
-            let store = tx.object_store(STORE)?;
-            let key = JsValue::from_str(KEY);
-            match value {
-                Some(v) => {
-                    store.put(&JsValue::from_str(v), Some(&key))?;
-                }
-                None => {
-                    store.delete(key)?;
-                }
-            }
-            tx.await?;
-            Ok::<_, idb::Error>(())
-        }
-        .await;
-        db.close();
-        done.map_err(&f)
     }
 }
 
@@ -2717,7 +2293,6 @@ mod tests {
                     }
                 }
             },
-            PendingSlot::memory(),
             Journal::Memory,
         )
         .await
@@ -2775,7 +2350,6 @@ mod tests {
                 chrono_tz::UTC,
                 failing_sqlite_make(dir.clone(), &[2]),
                 move |step| sqlite_wipe(d.clone(), step),
-                PendingSlot::memory(),
                 Journal::Memory,
             )
             .await
@@ -3017,7 +2591,6 @@ mod tests {
                 }
             },
             |_| async { Ok(false) },
-            PendingSlot::memory(),
             Journal::Memory,
         )
         .await
@@ -3636,61 +3209,7 @@ mod tests {
 
     #[cfg(feature = "native")]
     #[tokio::test]
-    async fn pending_upload_survives_a_new_session() {
-        use crate::sync::ServerUrl;
-        use crate::test_support::{Fault, fault_proxy, spawn_velvet_server};
-        let (Some(s1), Some(s2)) = (spawn_velvet_server(), spawn_velvet_server()) else {
-            return;
-        };
-        let a = Account::new(&s1).await;
-        let e = Engine::open_in_memory(cfg()).await.unwrap();
-        add(&e, "one").await;
-        add(&e, "two").await;
-        e.sync(a.config(false)).await.unwrap();
-
-        // An empty account on server 2, behind a proxy that fails uploads.
-        let target = Account::new(&s2).await;
-        let proxy = fault_proxy(&s2.url);
-        let via_proxy = ServerUrl::parse(&proxy.url).unwrap();
-        let via = |acct: &Account| {
-            SyncConfig::session(
-                &via_proxy,
-                &acct.session,
-                acct.client_id,
-                &acct.key,
-                acct.format,
-                false,
-            )
-        };
-        proxy.fail("add-version", Fault::Refuse);
-        e.upload_to_server(via(&target)).await.unwrap_err();
-        let marker = e.pending_upload().await.unwrap().unwrap();
-        assert_eq!(marker, via_proxy.as_str());
-        assert!(!marker.contains(target.session.as_str()));
-
-        // A new sign-in: a new token.
-        let again = target.device().await;
-        assert_ne!(again.session, target.session);
-        // Elsewhere is refused, and the message holds no token.
-        let err = e.sync(a.config(false)).await.unwrap_err();
-        assert!(matches!(err, VelvetError::UploadPending(_)), "{err:?}");
-        let msg = err.to_string();
-        assert!(!msg.contains(target.session.as_str()), "{msg}");
-        assert!(!msg.contains("/s/"), "{msg}");
-        // The new session's URL is the same pending server: the upload
-        // finishes there.
-        proxy.heal();
-        e.sync(via(&again)).await.unwrap();
-        assert_eq!(e.pending_upload().await.unwrap(), None);
-        let f = Engine::open_in_memory(cfg()).await.unwrap();
-        f.sync(again.config(false)).await.unwrap();
-        assert_eq!(live_ids(&f), live_ids(&e));
-        assert_eq!(live_ids(&f).len(), 2);
-    }
-
-    #[cfg(feature = "native")]
-    #[tokio::test]
-    async fn clear_empties_the_replica_and_the_pending_upload() {
+    async fn clear_empties_the_replica() {
         use crate::test_support::{Fault, fault_proxy, spawn_velvet_server};
         let Some(srv) = spawn_velvet_server() else {
             return;
@@ -3699,143 +3218,103 @@ mod tests {
             let (dir, e) = device(sqlite).await;
             add(&e, "one").await;
             add(&e, "two").await;
-            // An upload to an empty account that fails after the rebuild:
-            // the marker is set.
+            // An upload whose answer is lost.
             let target = Account::new(&srv).await;
             let proxy = fault_proxy(&srv.url);
             let via = crate::sync::ServerUrl::parse(&proxy.url).unwrap();
-            proxy.fail("add-version", Fault::Refuse);
-            let up = SyncConfig::session(
-                &via,
-                &target.session,
-                target.client_id,
-                &target.key,
-                target.format,
-                false,
-            );
-            e.upload_to_server(up).await.unwrap_err();
-            assert!(e.pending_upload().await.unwrap().is_some());
+            proxy.fail("add-version", Fault::LoseReply);
+            let up = || {
+                SyncConfig::session(
+                    &via,
+                    &target.session,
+                    target.client_id,
+                    &target.key,
+                    target.format,
+                    false,
+                )
+            };
+            e.upload_to_server(up()).await.unwrap_err();
+            proxy.heal();
+            assert!(e.check_join(up(), None).await.unwrap().same_account);
             let before = e.revision();
             e.clear().await.unwrap();
             assert!(e.snapshot().tasks.is_empty(), "sqlite: {sqlite}");
-            assert_eq!(e.pending_upload().await.unwrap(), None, "sqlite: {sqlite}");
             assert!(e.revision() > before, "sqlite: {sqlite}");
             assert_clean(&dir);
-            // Still usable, and the marker stays gone after a reopen.
+            // Still usable, and what comes next isn't that upload's.
             add(&e, "again").await;
             assert_eq!(e.snapshot().tasks.len(), 1);
+            let check = e.check_join(up(), None).await.unwrap();
+            assert!(check.ask && !check.same_account, "sqlite: {sqlite}");
             if let Some(dir) = &dir {
                 close_engine(e).await;
                 let e = Engine::open_sqlite(dir.path().to_path_buf(), cfg())
                     .await
                     .unwrap();
-                assert_eq!(e.pending_upload().await.unwrap(), None);
                 assert_eq!(e.snapshot().tasks.len(), 1);
                 close_engine(e).await;
             }
         }
     }
 
+    /// A failed upload changes nothing on the device, not even what is unsent,
+    /// and holds no session.
     #[cfg(feature = "native")]
     #[tokio::test]
-    async fn rejoin_refuses_an_empty_account_or_a_pending_upload() {
+    async fn a_failed_upload_leaves_the_device_as_it_was() {
         use crate::test_support::{Fault, fault_proxy, spawn_velvet_server};
         let Some(srv) = spawn_velvet_server() else {
+            return;
+        };
+        let (a, b) = (Account::new(&srv).await, Account::new(&srv).await);
+        let (dir, e) = device(true).await;
+        add(&e, "one").await;
+        e.sync(a.config(false)).await.unwrap();
+        for unsent in [false, true] {
+            if unsent {
+                add(&e, "two").await;
+            }
+            let (ops, before) = (e.local_operations_for_test().await, e.snapshot());
+            assert_eq!(ops > 0, unsent);
+            let proxy = fault_proxy(&srv.url);
+            proxy.fail("add-version", Fault::Refuse);
+            let to = SyncConfig::session(
+                &crate::sync::ServerUrl::parse(&proxy.url).unwrap(),
+                &b.session,
+                b.client_id,
+                &b.key,
+                b.format,
+                false,
+            );
+            e.upload_to_server(to.clone()).await.unwrap_err();
+            let last = Some(a.client_id);
+            e.join(to.clone(), last, None).await.unwrap_err();
+            e.rejoin(to).await.unwrap_err();
+            assert_eq!(e.local_operations_for_test().await, ops);
+            assert_eq!(*e.snapshot(), *before);
+            assert_clean(&dir);
+            let journal = dir.as_ref().unwrap().path().join(JOURNAL_FILE);
+            let journal = std::fs::read_to_string(journal).unwrap();
+            assert!(!journal.contains(b.session.as_str()));
+            e.sync(a.config(false)).await.unwrap();
+        }
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn rejoin_fills_an_empty_account() {
+        let Some(srv) = crate::test_support::spawn_velvet_server() else {
             return;
         };
         let a = Account::new(&srv).await;
         let (dir, e) = device(true).await;
         add(&e, "one").await;
         e.sync(a.config(false)).await.unwrap();
-        let ids = live_ids(&e);
-        // Rejoining an account with no tasks would drop this device's.
         let empty = Account::new(&srv).await;
-        let err = e.rejoin(empty.config(false)).await.unwrap_err();
-        assert_eq!(
-            err,
-            VelvetError::InvalidInput(
-                "this server has no tasks for your account: upload this device's tasks instead"
-                    .into()
-            )
-        );
-        assert_eq!(live_ids(&e), ids);
-
-        // An unfinished upload to the empty account, through a proxy.
-        let proxy = fault_proxy(&srv.url);
-        let via_proxy = crate::sync::ServerUrl::parse(&proxy.url).unwrap();
-        let to_empty = SyncConfig::session(
-            &via_proxy,
-            &empty.session,
-            empty.client_id,
-            &empty.key,
-            empty.format,
-            false,
-        );
-        proxy.fail("add-version", Fault::Refuse);
-        e.upload_to_server(to_empty.clone()).await.unwrap_err();
-        let marker = e.pending_upload().await.unwrap();
-        assert_eq!(marker.as_deref(), Some(via_proxy.as_str()));
-        let ops = e.local_operations_for_test().await;
-        // Rejoin is refused anywhere, the pending server included; nothing
-        // changes.
-        for to in [to_empty, a.config(false)] {
-            let err = e.rejoin(to.clone()).await.unwrap_err();
-            assert_eq!(err, VelvetError::UploadPending(via_proxy.as_str().into()));
-            let err = e
-                .join(to, Some(a.client_id), Some(JoinMode::Rejoin))
-                .await
-                .unwrap_err();
-            assert_eq!(err, VelvetError::UploadPending(via_proxy.as_str().into()));
-            assert_eq!(e.pending_upload().await.unwrap(), marker);
-            assert_eq!(live_ids(&e), ids);
-            assert_eq!(e.local_operations_for_test().await, ops);
-        }
+        e.rejoin(empty.config(false)).await.unwrap();
+        let there = probe_remote(&empty.config(false)).await.unwrap();
+        assert_eq!(there.record_uuids, live_ids(&e).into_iter().collect());
         assert_clean(&dir);
-    }
-
-    /// The replica of a pending upload is a rebuild: replaying it would
-    /// recreate, overwrite and revive. Rejoin must leave the server alone.
-    #[cfg(feature = "native")]
-    #[tokio::test]
-    async fn rejoin_with_a_pending_upload_leaves_other_devices_edits_alone() {
-        use crate::test_support::{Fault, fault_proxy, spawn_velvet_server};
-        let Some(srv) = spawn_velvet_server() else {
-            return;
-        };
-        let a = Account::new(&srv).await;
-        let d = Engine::open_in_memory(cfg()).await.unwrap();
-        let (_dir, e) = device(true).await;
-        let edited = add(&d, "edited").await;
-        let deleted = add(&d, "deleted").await;
-        d.sync(a.config(false)).await.unwrap();
-        e.sync(a.device().await.config(false)).await.unwrap();
-        // This device starts an upload that doesn't finish.
-        let empty = Account::new(&srv).await;
-        let proxy = fault_proxy(&srv.url);
-        let to_empty = SyncConfig::session(
-            &crate::sync::ServerUrl::parse(&proxy.url).unwrap(),
-            &empty.session,
-            empty.client_id,
-            &empty.key,
-            empty.format,
-            false,
-        );
-        proxy.fail("add-version", Fault::Refuse);
-        e.upload_to_server(to_empty).await.unwrap_err();
-        // Meanwhile another device edits and deletes on the account.
-        tick().await;
-        retitle(&d, edited, "newer elsewhere").await;
-        d.exec(Command::DeleteTask { id: deleted }).await.unwrap();
-        d.sync(a.config(false)).await.unwrap();
-        let server = probe_remote(&a.config(false)).await.unwrap();
-
-        let err = e.rejoin(a.config(false)).await.unwrap_err();
-        assert!(matches!(err, VelvetError::UploadPending(_)), "{err:?}");
-        assert_eq!(probe_remote(&a.config(false)).await.unwrap(), server);
-        d.sync(a.config(false)).await.unwrap();
-        assert_eq!(title(&d, edited), "newer elsewhere");
-        assert_eq!(live_ids(&d), BTreeSet::from([edited.0]));
-        assert!(e.pending_upload().await.unwrap().is_some());
     }
 
     // ---- a server that lost what was synced ----

@@ -87,18 +87,6 @@ pub fn session_url(server: &ServerUrl, session: &Session) -> ServerUrl {
     ServerUrl(format!("{}/s/{}", server.as_str(), session.as_str()))
 }
 
-/// `url` without a trailing `/s/<token>` (43 base64url characters); any
-/// other string comes back unchanged.
-pub fn server_of(url: &str) -> String {
-    if let Some((base, token)) = url.rsplit_once("/s/")
-        && token.len() == TOKEN_LEN
-        && token.bytes().all(is_b64url)
-    {
-        return base.to_string();
-    }
-    url.to_string()
-}
-
 /// `s` with every `/s/<segment>` (a segment ends at `/`, whitespace, a
 /// bracket, a quote, `?`, `#` or the end) shown as `/s/<token>`. Applied to
 /// every message built from a URL, since a session URL holds the token.
@@ -418,14 +406,6 @@ impl Connection {
         &mut self.server
     }
 
-    /// The first version this sync uploaded with the nil parent (a replica's
-    /// first upload to this server). It is noted as soon as the server
-    /// accepts it, so it is known even when the sync fails afterwards.
-    pub(crate) fn first_upload(&self) -> Option<VersionId> {
-        let guard = self.guard.lock().unwrap_or_else(|e| e.into_inner());
-        guard.first_upload
-    }
-
     /// Stays the same as long as this connection lives.
     #[cfg(test)]
     pub(crate) fn id(&self) -> Guard {
@@ -440,8 +420,6 @@ pub(crate) struct GuardState {
     checked: bool,
     /// Whether it asked for a version yet.
     started: bool,
-    /// See [`Connection::first_upload`].
-    first_upload: Option<VersionId>,
 }
 
 type Guard = std::sync::Arc<std::sync::Mutex<GuardState>>;
@@ -455,17 +433,6 @@ async fn raw_server(cfg: &SyncConfig) -> Result<Box<dyn Server>> {
     .into_server()
     .await
     .map_err(map_sync_error)
-}
-
-/// The id of the account's first version on `cfg`'s server (the nil
-/// version's child), or `None` when it has none.
-pub(crate) async fn first_version(cfg: &SyncConfig) -> Result<Option<VersionId>> {
-    let mut server = raw_server(cfg).await?;
-    match server.get_child_version(Uuid::nil()).await {
-        Ok(GetVersionResult::Version { version_id, .. }) => Ok(Some(version_id)),
-        Ok(GetVersionResult::NoSuchVersion) => Ok(None),
-        Err(e) => Err(map_sync_error(e)),
-    }
 }
 
 /// Why an upload to a server that answered `probe` with anything but
@@ -555,16 +522,9 @@ impl Server for GuardedServer {
             }
             self.state().checked = true;
         }
-        let out = self
-            .inner
+        self.inner
             .add_version(parent_version_id, history_segment)
-            .await;
-        if parent_version_id.is_nil()
-            && let Ok((AddVersionResult::Ok(id), _)) = &out
-        {
-            self.state().first_upload.get_or_insert(*id);
-        }
-        out
+            .await
     }
 
     async fn get_child_version(
@@ -678,7 +638,9 @@ impl Server for StrictServer {
             .await?
         {
             (AddVersionResult::ExpectedParentVersion(_), _) => Err(self.0.moved()),
-            ok => Ok(ok),
+            // Not now: after the first of several versions TaskChampion (3.2)
+            // would put what it hasn't sent yet in the snapshot too.
+            (ok, _) => Ok((ok, SnapshotUrgency::None)),
         }
     }
 
@@ -1054,12 +1016,10 @@ mod tests {
     }
 
     #[test]
-    fn session_url_and_server_of() {
+    fn a_session_url_has_its_token() {
         let base = server("https://h/sync");
         let url = session_url(&base, &session());
         assert_eq!(url.as_str(), format!("https://h/sync/s/{TOKEN}"));
-        assert_eq!(server_of(url.as_str()), "https://h/sync");
-        assert_eq!(server_of("https://h/sync"), "https://h/sync");
         assert!(Session::new("short".into()).is_err());
         assert!(Session::new(format!("{}=", &TOKEN[..42])).is_err());
         assert!(!format!("{:?}", session()).contains(TOKEN));
@@ -1364,12 +1324,10 @@ mod tests {
         GONE.set(true);
         // Checked once per sync, so this one still goes through.
         server.add_version(Uuid::new_v4(), x()).await.unwrap();
-        assert!(c.first_upload().is_some());
 
         let server = c.start_sync();
         let e = server.add_version(Uuid::new_v4(), x()).await.unwrap_err();
         assert!(matches!(map_sync_error(e), VelvetError::UnknownAccount(_)));
-        assert_eq!(c.first_upload(), None);
     }
 
     /// `check_key`'s reading of each answer; it never uploads.

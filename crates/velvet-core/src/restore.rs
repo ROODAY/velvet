@@ -32,6 +32,11 @@
 //!
 //! When a restored server has the account again as it was before that, a device
 //! with the newer key uploads what it has ([`everything`]).
+//!
+//! An account without tasks is filled in the same way, by a copy
+//! ([`crate::store::Store`]'s `upload`). What it sends begins with an id
+//! ([`signed`]) that the device noted before, so that it knows its own part
+//! again if it had to stop ([`begun_by`]).
 
 use crate::error::{Result, VelvetError};
 use crate::keys::{
@@ -133,16 +138,73 @@ impl History {
     pub(crate) fn has(&self, version: Uuid) -> bool {
         version.is_nil() || self.versions.iter().any(|(id, _)| *id == version)
     }
+
+    /// Who put the first tasks or lists there. `upload`: this device's.
+    pub(crate) fn begun_by(&self, upload: Option<Uuid>) -> Begun {
+        for (_, ops) in &self.versions {
+            let mut created = ops.iter().filter_map(|op| match op {
+                Op::Create { uuid } => Some(*uuid),
+                _ => None,
+            });
+            if created.clone().any(|id| Some(id) == upload) {
+                return Begun::Here;
+            }
+            // Another upload's id is removed again at once.
+            let removed = |id| {
+                ops.iter()
+                    .any(|op| matches!(op, Op::Delete { uuid } if *uuid == id))
+            };
+            if created.any(|id| id != META_UUID && !removed(id)) {
+                return Begun::Elsewhere;
+            }
+        }
+        Begun::Not
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Begun {
+    /// There are none, at most settings.
+    Not,
+    Here,
+    Elsewhere,
+}
+
+/// `ops` with the id of an upload: a record that is removed again at once, so
+/// that no device ever has it.
+pub(crate) fn signed(id: Uuid, ops: Vec<Operation>) -> Vec<Operation> {
+    let remove = Operation::Delete {
+        uuid: id,
+        old_task: TaskMap::new(),
+    };
+    let mut all = vec![Operation::Create { uuid: id }, remove];
+    all.extend(ops);
+    all
 }
 
 /// Reads the server's whole history, for a sync.
 pub(crate) async fn fetch(server: &mut dyn Server) -> Result<History> {
     let mut history = History::default();
-    match fetch_more(server, &mut history).await {
-        // As any sync says it.
-        Err(e @ VelvetError::WrongKey) => Err(VelvetError::SyncRejected(e.to_string())),
-        read => read.map(|()| history),
+    let read = fetch_more(server, &mut history).await;
+    as_a_sync_says(read).map(|()| history)
+}
+
+/// [`History::begun_by`], reading no more than that takes.
+pub(crate) async fn begun_by(server: &mut dyn Server, upload: Option<Uuid>) -> Result<Begun> {
+    let mut history = History::default();
+    let mut met = HashSet::new();
+    let mut begun = Begun::Not;
+    while begun == Begun::Not && as_a_sync_says(fetch_next(server, &mut history, &mut met).await)? {
+        begun = history.begun_by(upload);
     }
+    Ok(begun)
+}
+
+fn as_a_sync_says<T>(read: Result<T>) -> Result<T> {
+    read.map_err(|e| match e {
+        VelvetError::WrongKey => VelvetError::SyncRejected(e.to_string()),
+        e => e,
+    })
 }
 
 /// Reads what comes after `history`. A failure keeps what was read until then.
@@ -150,26 +212,37 @@ pub(crate) async fn fetch(server: &mut dyn Server) -> Result<History> {
 /// otherwise `Corrupt`.
 pub(crate) async fn fetch_more(server: &mut dyn Server, history: &mut History) -> Result<()> {
     let mut met: HashSet<Uuid> = history.versions.iter().map(|(id, _)| *id).collect();
-    let mut last = history.versions.last().map_or(Uuid::nil(), |(id, _)| *id);
-    while let GetVersionResult::Version {
-        version_id,
-        history_segment,
-        ..
-    } = server
+    while fetch_next(server, history, &mut met).await? {}
+    Ok(())
+}
+
+/// Reads one version, if there is one. `met`: those in `history`.
+async fn fetch_next(
+    server: &mut dyn Server,
+    history: &mut History,
+    met: &mut HashSet<Uuid>,
+) -> Result<bool> {
+    let last = history.versions.last().map_or(Uuid::nil(), |(id, _)| *id);
+    let found = server
         .get_child_version(last)
         .await
         .map_err(|e| match is_not_sealed(&e) {
             true => VelvetError::Corrupt("a version from the server isn't encrypted".into()),
             false => key_error(e),
-        })?
-    {
-        if !met.insert(version_id) {
-            return Err(goes_round());
-        }
-        history.versions.push((version_id, read(&history_segment)?));
-        last = version_id;
+        })?;
+    let GetVersionResult::Version {
+        version_id,
+        history_segment,
+        ..
+    } = found
+    else {
+        return Ok(false);
+    };
+    if !met.insert(version_id) {
+        return Err(goes_round());
     }
-    Ok(())
+    history.versions.push((version_id, read(&history_segment)?));
+    Ok(true)
 }
 
 fn goes_round() -> VelvetError {
@@ -276,6 +349,8 @@ struct Rec {
     /// The last version that changed it.
     touched: usize,
     removed: Option<usize>,
+    /// When its properties had been set by then.
+    was: HashMap<String, DateTime<Utc>>,
     cells: HashMap<String, Cell>,
 }
 
@@ -304,8 +379,10 @@ fn replay(history: &History) -> HashMap<Uuid, Rec> {
                 }
                 Op::Delete { uuid } => {
                     let r = recs.entry(*uuid).or_default();
+                    let cells = r.cells.drain();
                     *r = Rec {
                         removed: Some(version),
+                        was: cells.map(|(k, c)| (k, c.when.at)).collect(),
                         ..Default::default()
                     };
                 }
@@ -465,8 +542,12 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
             (None, None) => {}
             (Some(map), None) => {
                 let removed = there.and_then(|r| r.removed);
-                let came_back = local.created.contains(&uuid)
-                    || removed.is_some_and(|v| seen.is_some_and(|k| v <= k));
+                // Not if the server had this very record: an upload got there
+                // whose answer was lost, and then somebody removed it.
+                let was = there.map(|r| &r.was);
+                let sent = |k: &String| was.and_then(|w| w.get(k)) == Some(&when(uuid, k, map).at);
+                let created = local.created.contains(&uuid) && !map.keys().any(sent);
+                let came_back = created || removed.is_some_and(|v| seen.is_some_and(|k| v <= k));
                 if removed.is_some() && !came_back {
                     plan.take.push(Operation::Delete {
                         uuid,
