@@ -25,7 +25,6 @@ use std::sync::atomic::Ordering;
 use tap::Tap;
 use taskchampion::server::Server;
 use taskchampion::storage::Storage;
-use taskchampion::storage::inmemory::InMemoryStorage;
 use taskchampion::{Operation, Operations, Replica, TaskData};
 use uuid::Uuid;
 
@@ -40,17 +39,6 @@ const COMBINE_AT_MOST: usize = 5;
 
 /// How many versions [`Store::read_earlier`] reads before they are saved.
 const SAVE_EARLIER_AT: usize = 100;
-
-/// What a sync does when the server's history isn't the one this replica knows.
-#[derive(Clone, Copy, PartialEq)]
-enum Unknown {
-    /// Refuses it: the account may be another one.
-    Refuse,
-    /// Combines the two ([`crate::restore`]).
-    Combine,
-    /// As it surely isn't: combines them without a try.
-    Expect,
-}
 
 /// What [`Store::combine`] came to.
 enum Combined {
@@ -263,23 +251,17 @@ impl<S: Storage> Store<S> {
     /// Syncs with the server. A failed sync leaves local data intact; the index
     /// always reflects whatever was applied.
     pub async fn sync(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
-        self.sync_as(cfg, Unknown::Refuse).await
+        self.sync_as(cfg, false).await
     }
 
     /// [`Store::sync`] with the account this device last synced with. When its
     /// server lost what they had synced, the two are combined
     /// ([`crate::restore`]). Never for another account: that is a join.
     pub async fn sync_own(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
-        self.sync_as(cfg, Unknown::Combine).await
+        self.sync_as(cfg, true).await
     }
 
-    /// [`Store::sync_own`] after the account's history was replaced, which counts
-    /// this device's changes whatever the server knows.
-    pub(crate) async fn sync_renewed(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
-        self.sync_as(cfg, Unknown::Expect).await
-    }
-
-    async fn sync_as(&mut self, cfg: &SyncConfig, unknown: Unknown) -> Result<SyncOutcome> {
+    async fn sync_as(&mut self, cfg: &SyncConfig, own: bool) -> Result<SyncOutcome> {
         self.ensure_writable()?;
         let mut connection = match self.connection.take() {
             Some(c) if c.is_for(cfg) => c,
@@ -287,7 +269,7 @@ impl<S: Storage> Store<S> {
         };
         self.syncs_with(Some(cfg.client_id));
         let out = self
-            .sync_through(connection.start_sync(), cfg.avoid_snapshots, unknown)
+            .sync_through(connection.start_sync(), cfg.avoid_snapshots, own)
             .await;
         if out.is_ok() && (self.keep_connection || self.gap.is_some()) {
             self.connection = Some(connection);
@@ -346,8 +328,7 @@ impl<S: Storage> Store<S> {
         server: &mut Box<dyn Server>,
         avoid_snapshots: bool,
     ) -> Result<SyncOutcome> {
-        self.sync_through(server, avoid_snapshots, Unknown::Refuse)
-            .await
+        self.sync_through(server, avoid_snapshots, false).await
     }
 
     #[cfg(test)]
@@ -356,8 +337,7 @@ impl<S: Storage> Store<S> {
         server: &mut Box<dyn Server>,
         avoid_snapshots: bool,
     ) -> Result<SyncOutcome> {
-        self.sync_through(server, avoid_snapshots, Unknown::Combine)
-            .await
+        self.sync_through(server, avoid_snapshots, true).await
     }
 
     /// [`Store::combine_or_sync`], and what is left to do after a sync.
@@ -365,11 +345,9 @@ impl<S: Storage> Store<S> {
         &mut self,
         server: &mut Box<dyn Server>,
         avoid_snapshots: bool,
-        unknown: Unknown,
+        own: bool,
     ) -> Result<SyncOutcome> {
-        let mut out = self
-            .combine_or_sync(server, avoid_snapshots, unknown)
-            .await?;
+        let mut out = self.combine_or_sync(server, avoid_snapshots, own).await?;
         if std::mem::take(&mut self.blank_due) {
             let mut blank = blank_old_deleted(&self.all_data().await?, self.now());
             if !blank.is_empty() {
@@ -407,8 +385,8 @@ impl<S: Storage> Store<S> {
     pub(crate) async fn read_earlier(&mut self, limit: usize) {
         if let Some(mut connection) = self.connection.take() {
             let out = self.read_earlier_from(connection.start_sync(), limit).await;
-            // After a failure the next sync goes on with it.
-            if self.keep_connection || (out.is_ok() && self.gap.is_some()) {
+            // After a failure the next sync goes on with it, if that works.
+            if out.is_ok() && (self.keep_connection || self.gap.is_some()) {
                 self.connection = Some(connection);
             }
         }
@@ -446,8 +424,7 @@ impl<S: Storage> Store<S> {
         Ok(())
     }
 
-    /// The sync of [`Store::sync`], [`Store::sync_own`] and
-    /// [`Store::sync_renewed`].
+    /// The sync of [`Store::sync`] and, with `own`, [`Store::sync_own`].
     ///
     /// TaskChampion sends more than about 1 MB in several versions, and gets
     /// that wrong when the server has anything new: an upload that was stopped
@@ -460,12 +437,11 @@ impl<S: Storage> Store<S> {
         &mut self,
         server: &mut Box<dyn Server>,
         avoid_snapshots: bool,
-        unknown: Unknown,
+        own: bool,
     ) -> Result<SyncOutcome> {
         self.ensure_writable()?;
-        let own = unknown != Unknown::Refuse;
-        let mut lost = unknown == Unknown::Expect;
-        if !lost && !self.has_much_to_send().await? {
+        let mut lost = false;
+        if !self.has_much_to_send().await? {
             match self.sync_once(server, avoid_snapshots).await {
                 Err(VelvetError::HistoryMismatch(_) | VelvetError::UnknownAccount(_)) if own => {
                     lost = true;
@@ -477,8 +453,8 @@ impl<S: Storage> Store<S> {
         let (mut put_back, mut left_out) = (0, 0);
         for _ in 0..COMBINE_AT_MOST {
             match self.combine(server, own).await? {
-                Combined::Done(n, gave_way, was_unknown) => {
-                    lost |= was_unknown;
+                Combined::Done(n, gave_way, unknown) => {
+                    lost |= unknown;
                     if lost {
                         put_back = put_back.max(n);
                         left_out = left_out.max(gave_way);
@@ -558,73 +534,49 @@ impl<S: Storage> Store<S> {
         self.journal.clone()
     }
 
-    /// Whether this replica held `account`'s tasks, under this key or one that
-    /// was replaced since.
-    pub(crate) async fn knows(&mut self, account: Uuid) -> Result<bool> {
-        Ok(self.accounts().await?.contains(&account))
-    }
-
-    /// The client ids this replica's account had: from the journal, and from the
-    /// settings record, which a device that joined later has too.
-    pub(crate) async fn accounts(&mut self) -> Result<HashSet<Uuid>> {
-        let mut all = journal::accounts(&self.journal_entries().await);
+    /// The client ids that this replica's account has and had before its key was
+    /// replaced. `last`: the one it has, if the caller knows; the journal, which
+    /// has it too, may be lost.
+    pub(crate) async fn accounts(&mut self, last: Option<Uuid>) -> Result<HashSet<Uuid>> {
+        let entries = self.journal_entries().await;
+        let last = last.or_else(|| entries.iter().rev().find_map(|e| e.account));
         let settings = self.load_data(META_UUID).await?;
-        let known = settings.map(|d| restore::account_ids(d.iter().map(|(k, _)| k)));
+        let known = settings.map(|d| restore::renewed(d.iter().map(|(k, _)| k)));
         let known = known.unwrap_or_default();
-        if !known.is_disjoint(&all) {
-            all.extend(known);
-        }
-        Ok(all)
+        Ok(last.map_or_else(HashSet::new, |id| restore::earlier(id, &known)))
     }
 
-    /// Whether the account `id`, with the ids `there` in its settings, is this
-    /// replica's, now or before a key was replaced. `last`: one more id that
-    /// this replica had.
+    /// Whether the account `id`, with `renewed` in its settings, is this
+    /// replica's, now or before a key was replaced.
     pub(crate) async fn is_own(
         &mut self,
         id: Uuid,
         last: Option<Uuid>,
-        there: &HashSet<Uuid>,
+        renewed: &HashSet<restore::Renewed>,
     ) -> Result<bool> {
-        let mut known = self.accounts().await?;
-        known.extend(last);
-        Ok(known.contains(&id) || (there.contains(&id) && !there.is_disjoint(&known)))
-    }
-
-    /// Uploads all that this device has to `cfg`'s account, which is empty, with
-    /// the times it was changed at ([`restore::everything`]). The account had the
-    /// ids in `before`. This replica stays as it is.
-    pub(crate) async fn upload_copy(&mut self, cfg: &SyncConfig, before: Vec<Uuid>) -> Result<()> {
-        let mut known = self.accounts().await?;
-        known.extend(before);
-        known.insert(cfg.client_id);
-        let all = self.everything(Some(known)).await?;
-        let mut copy = Store::open_bare(InMemoryStorage::new(), self.tz).await?;
-        copy.commit_as_is(all).await?;
-        copy.sync(cfg).await?;
-        Ok(())
+        let known = self.accounts(last).await?;
+        Ok(known.contains(&id) || !restore::earlier(id, renewed).is_disjoint(&known))
     }
 
     /// [`restore::everything`]
-    pub(crate) async fn everything(
-        &mut self,
-        accounts: Option<HashSet<Uuid>>,
-    ) -> Result<Operations> {
-        // After a start from a snapshot; without its server, `modified` has to do.
+    pub(crate) async fn everything(&mut self) -> Result<Operations> {
+        // After a start from a snapshot; without its server, guesses have to do.
         while self.can_read_earlier() {
-            let gap = self.gap;
             self.read_earlier(SAVE_EARLIER_AT).await;
-            if self.gap == gap {
-                break;
-            }
         }
-        restore::everything(&self.device().await?, accounts)
+        restore::everything(&self.device().await?)
     }
 
     /// Commits `ops` with the times they have.
     pub(crate) async fn commit_as_is(&mut self, ops: Operations) -> Result<()> {
         self.replica.commit_operations(ops).await?;
         self.refresh().await
+    }
+
+    /// Sends all that this copy of an account has to `server`, which is empty.
+    pub(crate) async fn send_all(&mut self, server: &mut Box<dyn Server>) -> Result<()> {
+        self.ensure_writable()?;
+        self.sync_once(server, false).await.map(|_| ())
     }
 
     /// This device's side of a combining.
@@ -1479,6 +1431,26 @@ mod tests {
         assert!(s.sync(&cfg).await.unwrap().sent);
         let again = s.connection.as_ref().unwrap().id();
         assert!(std::sync::Arc::ptr_eq(&first, &again), "not kept");
+
+        // A read that fails isn't tried again and again: only after a sync.
+        s.journal_new().clear();
+        s.noted_to = None;
+        let proxy = crate::test_support::fault_proxy(&srv.url);
+        let through = crate::sync::SyncConfig {
+            url: cfg.url.replace(&srv.url, &proxy.url),
+            ..cfg.clone()
+        };
+        s.sync(&through).await.unwrap();
+        assert!(s.can_read_earlier());
+        proxy.refuse_once("get-child-version/");
+        s.read_earlier(1).await;
+        assert!(proxy.refused() && s.gap.is_some() && !s.can_read_earlier());
+        s.sync(&through).await.unwrap();
+        while s.can_read_earlier() {
+            s.read_earlier(1).await;
+        }
+        assert_eq!(s.gap, None);
+        s.sync(&cfg).await.unwrap();
 
         // Something to pull, so that the key matters.
         let mut other = mem_store(TZ).await;

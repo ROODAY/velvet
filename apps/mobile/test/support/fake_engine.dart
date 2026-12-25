@@ -54,7 +54,11 @@ class FakeEngineApi implements EngineApi {
   /// The window and all-day minutes of every [reminders] call.
   final List<({int from, int to, int? allDayMinutes})> reminderArgs = [];
   CommandOutputDto execResult = const CommandOutputDto.done();
-  SyncResultDto syncResult = const SyncResultDto(changed: false, putBack: 0);
+  SyncResultDto syncResult = const SyncResultDto(
+    changed: false,
+    putBack: 0,
+    leftOut: 0,
+  );
   JoinCheckDto? joinCheckResult;
 
   /// [pendingUpload]'s answer.
@@ -678,7 +682,8 @@ class FakeEngineApi implements EngineApi {
   ) => _nextAsync(_cfgCall('putBack', cfg), () => 'put-back');
 
   @override
-  Future<bool> knowsAccount(String clientId) async => known.contains(clientId);
+  Future<bool> knowsAccount(String clientId, String? lastClientId) async =>
+      known.contains(clientId);
 
   @override
   Future<RejoinDto> rejoin(SessionConfigDto cfg) => _nextAsync(

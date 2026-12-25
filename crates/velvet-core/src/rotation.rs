@@ -2,13 +2,12 @@
 //! CLI, the web and Android. Each keeps its own prompts and storage:
 //!
 //! 1. [`prepare`]: syncs this device under the old key, reads the account's
-//!    tasks into a bare copy in memory (a pull: it never writes to the old
-//!    history), `rotate/begin` (which write-blocks the old history), pulls
-//!    again into the copy (what other devices wrote before the block), then
-//!    uploads the copy under a new key to the pending client id. This
-//!    device's replica isn't touched, so any failure leaves the old key and
-//!    the session working; a failure after the begin drops the rotation
-//!    (`rotate/abort`, best effort).
+//!    whole history into memory, `rotate/begin` (which write-blocks the old
+//!    history), reads what other devices wrote before the block, then uploads
+//!    all changes under a new key to the pending client id. Nothing is replaced
+//!    unless all of it could be read. This device's replica isn't touched, so
+//!    any failure leaves the old key and the session working; a failure after
+//!    the begin drops the rotation (`rotate/abort`, best effort).
 //! 2. The caller keeps the [`PendingKey`] somewhere that survives a crash
 //!    and shows the new key's words.
 //! 3. [`commit`]: `rotate/commit`. A failed commit may still have gone
@@ -16,16 +15,20 @@
 //!    aborted first, which the server runs after any commit in flight, then
 //!    `me` decides ([`pending_outcome`]).
 //! 4. The caller makes the new key this device's and combines its replica
-//!    with the new history ([`crate::engine::Engine::rejoin`]), as every other
-//!    device does. The upload has the times of all changes and what was
-//!    deleted, so that nothing is lost or comes back ([`crate::restore`]).
+//!    with the new history (`JoinMode::Rejoin`), as every other device does.
+//!    That has every change of the old one, so that nothing is lost or comes
+//!    back ([`crate::restore`]).
 
 use crate::account::{AccountApi, Http};
-use crate::engine::{Engine, EngineConfig};
+use crate::engine::Engine;
 use crate::error::{Result, VelvetError};
 use crate::key::{EncryptionKey, KeyFormat, parse_key};
-use crate::sync::{Session, SyncConfig};
+use crate::restore::{self, History, Renewed};
+use crate::store::Store;
+use crate::sync::{Connection, Session, SyncConfig};
 use serde::{Deserialize, Serialize};
+use taskchampion::storage::inmemory::InMemoryStorage;
+use taskchampion::{Operations, Server};
 use uuid::Uuid;
 
 /// A key rotation's new key, kept from before the commit until its outcome
@@ -98,7 +101,7 @@ pub enum PrepareStage {
     Sync,
     /// Dropping a rotation left pending, which blocked the first sync.
     DropEarlier,
-    /// Reading the account's tasks into the copy, before the begin.
+    /// Reading the account's history, before the begin.
     Read,
     /// `rotate/begin` (e.g. a wrong password).
     Begin,
@@ -142,6 +145,43 @@ impl From<PrepareError> for VelvetError {
     fn from(e: PrepareError) -> VelvetError {
         e.error
     }
+}
+
+const DAMAGED: &str = "A part of this account on the server is damaged, so its key can't be replaced. This device has all your tasks: you can delete the account and create it again.";
+
+/// Reads what comes after `history`. A request that fails on the way is made
+/// again: an account can take thousands.
+async fn read_on(connection: &mut Connection, history: &mut History) -> Result<()> {
+    let mut left = 2;
+    loop {
+        let server = connection.start_sync();
+        match restore::fetch_more(server.as_mut(), history).await {
+            Err(VelvetError::SyncUnreachable(_)) if left > 0 => left -= 1,
+            out => return out,
+        }
+    }
+}
+
+/// Uploads `ops` to `server`, for an account that is empty and got its client id
+/// in place of others.
+pub(crate) async fn upload(
+    mut ops: Operations,
+    renewed: &[Renewed],
+    server: &mut Box<dyn Server>,
+) -> Result<()> {
+    restore::note_renewed(&mut ops, renewed);
+    let mut copy = Store::open_bare(InMemoryStorage::new(), chrono_tz::UTC).await?;
+    copy.commit_as_is(ops).await?;
+    copy.send_all(server).await
+}
+
+/// Uploads all that this device has to `cfg`'s account, which had the ids in
+/// `before`.
+pub(crate) async fn upload_own(engine: &Engine, before: &[Uuid], cfg: &SyncConfig) -> Result<()> {
+    let all = engine.everything().await?;
+    let renewed: Vec<_> = before.iter().map(|id| (*id, cfg.client_id)).collect();
+    let mut new = Connection::open(cfg).await?;
+    upload(all, &renewed, new.start_sync()).await
 }
 
 /// Starts a rotation and uploads the account's tasks under a new key to the
@@ -209,24 +249,26 @@ async fn prepare_inner<H: Http>(
         }
         Err(e) => return Err(failed(PrepareStage::Sync, e, false)),
     }
-    // A bare copy only pulls. Once before the begin, so that a snapshot the
-    // server asks for (a write) can still go in; once after it, to catch
-    // what other devices wrote until the block, with snapshots avoided.
-    let read = |e| failed(PrepareStage::Read, e, dropped_earlier);
-    let copy = Engine::open_in_memory_bare(EngineConfig { tz: chrono_tz::UTC })
-        .await
-        .map_err(read)?;
-    copy.sync(old.clone()).await.map_err(read)?;
+    // Most of it before the begin, as nobody can write after that.
+    let read = |e| {
+        // The device just synced, so its key is right and trying again won't help.
+        let e = match e {
+            VelvetError::Corrupt(_) | VelvetError::WrongKey => {
+                VelvetError::InvalidInput(DAMAGED.into())
+            }
+            e => e,
+        };
+        failed(PrepareStage::Read, e, dropped_earlier)
+    };
+    let mut connection = Connection::open(old).await.map_err(read)?;
+    let mut history = History::default();
+    read_on(&mut connection, &mut history).await.map_err(read)?;
     let pending = api
         .rotate_begin(session, password)
         .await
         .map_err(|e| failed(PrepareStage::Begin, e, dropped_earlier))?;
     let uploaded = async {
-        let avoided = SyncConfig {
-            avoid_snapshots: true,
-            ..old.clone()
-        };
-        copy.sync(avoided)
+        read_on(&mut connection, &mut history)
             .await
             .map_err(|e| (PrepareStage::ReadAfterBegin, e))?;
         let up = |e| (PrepareStage::Upload, e);
@@ -237,8 +279,11 @@ async fn prepare_inner<H: Http>(
         }
         let key = EncryptionKey::generate();
         let cfg = SyncConfig::session(&api.server, session, pending, &key, KeyFormat::Raw, false);
-        let before = vec![old.client_id];
-        copy.upload_copy(cfg, before).await.map_err(up)?;
+        let mut new = Connection::open(&cfg).await.map_err(up)?;
+        let renewed = [(old.client_id, pending)];
+        upload(history.operations(), &renewed, new.start_sync())
+            .await
+            .map_err(up)?;
         Ok(key)
     }
     .await;
@@ -269,9 +314,10 @@ async fn prepare_inner<H: Http>(
 /// from before its key was replaced ([`Engine::knows_account`]). Puts it back
 /// under this device's key (`cfg` has that key and that id): uploads all that
 /// this device has, with the times it was changed at and what was deleted,
-/// under a new client id, and moves the account there. The server's copy isn't read, as only the old key
-/// opens it, and is older than the key; what other devices added to it since,
-/// they put back themselves when they sign in again ([`crate::restore`]).
+/// under a new client id, and moves the account there. The server's copy isn't
+/// read, as only the old key opens it, and is older than the key; what other
+/// devices added to it since, they put back themselves when they sign in again
+/// ([`crate::restore`]).
 ///
 /// `current` is the client id this device had the account under. Returns the
 /// new one, for a join. This device isn't changed: whatever fails, signing in
@@ -290,7 +336,7 @@ pub async fn put_back<H: Http>(
         client_id: id,
         ..cfg.clone()
     };
-    if let Err(e) = engine.upload_copy(new, vec![old, current]).await {
+    if let Err(e) = upload_own(engine, &[old, current], &new).await {
         // Refused when another device began to do the same meanwhile: an abort
         // would drop its upload.
         if !matches!(e, VelvetError::SyncRejected(_)) {
@@ -443,7 +489,9 @@ mod tests {
     }
 
     async fn engine() -> Engine {
-        Engine::open_in_memory(EngineConfig::local()).await.unwrap()
+        Engine::open_in_memory(crate::engine::EngineConfig::local())
+            .await
+            .unwrap()
     }
 
     /// An account with tasks from two devices: the first device's engine

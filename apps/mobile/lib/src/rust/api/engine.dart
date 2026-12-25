@@ -125,9 +125,12 @@ Future<SyncResultDto> joinSession({
 );
 
 /// Whether this device had the account under `client_id`, now or before its key
-/// was replaced.
-Future<bool> knowsAccount({required String clientId}) =>
-    RustLib.instance.api.crateApiEngineKnowsAccount(clientId: clientId);
+/// was replaced. `last_client_id`: of the account last synced with.
+Future<bool> knowsAccount({required String clientId, String? lastClientId}) =>
+    RustLib.instance.api.crateApiEngineKnowsAccount(
+      clientId: clientId,
+      lastClientId: lastClientId,
+    );
 
 /// Combines this device with the account's new history
 /// (after a key rotation).

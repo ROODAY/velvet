@@ -272,11 +272,6 @@ impl Journal {
     }
 }
 
-/// The accounts whose tasks this replica held, under this key or earlier ones.
-pub(crate) fn accounts(entries: &[Entry]) -> HashSet<Uuid> {
-    entries.iter().filter_map(|e| e.account).collect()
-}
-
 /// The same with one entry a line, and without what is never read again.
 fn compact(entries: &[Entry]) -> Vec<Entry> {
     let (mut all, earlier) = lines(entries);
@@ -588,7 +583,6 @@ mod tests {
         let all = vec![entry(0, STATUS, 8), new_key(0, "b", 9)];
         for all in [compact(&all), all] {
             assert_eq!(all.len(), 2);
-            assert_eq!(accounts(&all), HashSet::from([v(77), v(78)]));
             let j = Journal::new(&all, v(101));
             assert!(j.is_whole() && j.saw(v(1)) && j.saw_before(v(1)) && !j.saw_before(v(101)));
             assert_eq!((at(&j, STATUS), at(&j, "b")), (None, Some(9)));

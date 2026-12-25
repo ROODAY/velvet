@@ -1358,6 +1358,19 @@ pub struct SyncResultDto {
     pub changed: bool,
     /// How many changes the server had lost and this device put back.
     pub put_back: u32,
+    /// How many of this device's changes weren't added, as the account has
+    /// newer ones.
+    pub left_out: u32,
+}
+
+impl From<velvet_core::sync::SyncOutcome> for SyncResultDto {
+    fn from(o: velvet_core::sync::SyncOutcome) -> Self {
+        SyncResultDto {
+            changed: o.changed,
+            put_back: u32::try_from(o.put_back).unwrap_or(u32::MAX),
+            left_out: u32::try_from(o.left_out).unwrap_or(u32::MAX),
+        }
+    }
 }
 
 /// What a server holds for an account ([`velvet_core::sync::probe`]).

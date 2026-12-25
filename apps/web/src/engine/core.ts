@@ -26,6 +26,7 @@ import {
   toErrorBody,
 } from "./rpc";
 import {
+  type PutBack,
   type Replayed,
   type SessionConfig,
   type Signed,
@@ -156,11 +157,14 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     const out = JSON.parse(await velvet.rejoin(J(cfg))) as { applied: number; left_out: number };
     return { applied: out.applied, leftOut: out.left_out };
   };
-  const putBackOf = (json: string) => (JSON.parse(json) as { put_back: number }).put_back;
+  const putBackOf = (json: string): PutBack => {
+    const out = JSON.parse(json) as { put_back: number; left_out: number };
+    return { putBack: out.put_back, leftOut: out.left_out };
+  };
   const joinSession = async (cfg: SessionConfig, last: string | null, mode: JoinMode | null) => putBackOf(await velvet.joinSession(J(cfg), last, mode));
   const newSession = async (json: Promise<string>) => JSON.parse(await json) as NewSession;
 
-  const knowsAccount = (clientId: string) => velvet.knowsAccount(clientId);
+  const knowsAccount = (clientId: string, last: string | null) => velvet.knowsAccount(clientId, last);
 
   const signIn = createSignIn({
     settings,
@@ -427,7 +431,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         }
         const account = await me(x.server, x.token);
         if (account.client_id !== x.account.clientId) {
-          throw coreError("invalid_input", "This account's encryption key was replaced on another device: enter the new one.");
+          throw coreError("invalid_input", "This account now uses a different encryption key. A signed-in device shows it.");
         }
         const cfg = configOf(x);
         // Any failure here leaves the old key in use.

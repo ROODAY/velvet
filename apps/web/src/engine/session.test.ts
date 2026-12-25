@@ -30,11 +30,11 @@ function fakes(initial: Partial<SettingsMap>, over: Partial<SessionDeps> = {}) {
     settings: createSettings(kv),
     syncSession: (cfg) => {
       log.push(`sync ${cfg.client_id}`);
-      return Promise.resolve(0);
+      return Promise.resolve({ putBack: 0, leftOut: 0 });
     },
     joinSession: (cfg, last, mode) => {
       log.push(`join ${cfg.client_id} last=${last} mode=${mode}`);
-      return Promise.resolve(0);
+      return Promise.resolve({ putBack: 0, leftOut: 0 });
     },
     rejoin: (cfg) => {
       log.push(`rejoin ${cfg.client_id} key=${cfg.key === NEW_KEY ? "new" : "old"}`);
@@ -213,8 +213,8 @@ describe("syncAttempt", () => {
   });
 
   it("says what this device put back on a server that had lost it", async () => {
-    const f = fakes(signedIn, { syncSession: () => Promise.resolve(2) });
-    expect(await syncAttempt(f.deps)).toEqual({ status: "idle", synced: true, putBack: 2 });
+    const f = fakes(signedIn, { syncSession: () => Promise.resolve({ putBack: 2, leftOut: 1 }) });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "idle", synced: true, putBack: 2, leftOut: 1 });
   });
 
   it("a first sync after signup joins", async () => {

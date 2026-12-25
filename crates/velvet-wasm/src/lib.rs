@@ -21,6 +21,11 @@ mod http;
 
 type Res<T> = std::result::Result<T, JsError>;
 
+fn synced(o: &velvet_core::sync::SyncOutcome) -> String {
+    serde_json::json!({"changed": o.changed, "put_back": o.put_back, "left_out": o.left_out})
+        .to_string()
+}
+
 fn js_err(e: VelvetError) -> JsError {
     JsError::new(&error_body(&e).to_string())
 }
@@ -278,12 +283,12 @@ impl VelvetWasm {
 
     /// Syncs through the session in `cfg_json` (`{server, token, client_id,
     /// key, key_format}`), of the account this device last synced with;
-    /// returns `{"changed": bool, "put_back": n}`.
+    /// returns `{"changed": bool, "put_back": n, "left_out": n}`.
     #[wasm_bindgen(js_name = syncSession)]
     pub async fn sync_session(&self, cfg_json: String) -> Res<String> {
         let c = account::session_config(&cfg_json)?;
         let out = self.engine.sync_own(c.sync).await.map_err(js_err)?;
-        Ok(serde_json::json!({"changed": out.changed, "put_back": out.put_back}).to_string())
+        Ok(synced(&out))
     }
 
     /// `checkJoin` through a session: a `JoinCheck`.
@@ -299,15 +304,20 @@ impl VelvetWasm {
     }
 
     /// Whether this device had the account under `client_id`, now or before its
-    /// key was replaced.
+    /// key was replaced. `last_client_id`: of the account last synced with.
     #[wasm_bindgen(js_name = knowsAccount)]
-    pub async fn knows_account(&self, client_id: String) -> Res<bool> {
+    pub async fn knows_account(
+        &self,
+        client_id: String,
+        last_client_id: Option<String>,
+    ) -> Res<bool> {
         let id = last_client(Some(client_id))?.unwrap_or_default();
-        self.engine.knows_account(id).await.map_err(js_err)
+        let last = last_client(last_client_id)?;
+        self.engine.knows_account(id, last).await.map_err(js_err)
     }
 
     /// `join` through a session; `mode` also takes "Rejoin". Returns
-    /// `{"changed": bool, "put_back": n}`.
+    /// `{"changed": bool, "put_back": n, "left_out": n}`.
     #[wasm_bindgen(js_name = joinSession)]
     pub async fn join_session(
         &self,
@@ -319,7 +329,7 @@ impl VelvetWasm {
         let last = last_client(last_client_id)?;
         let mode = join_mode(mode)?;
         let out = self.engine.join(c.sync, last, mode).await.map_err(js_err)?;
-        Ok(serde_json::json!({"changed": out.changed, "put_back": out.put_back}).to_string())
+        Ok(synced(&out))
     }
 
     /// Combines this device with the account's new history
@@ -327,7 +337,7 @@ impl VelvetWasm {
     pub async fn rejoin(&self, cfg_json: String) -> Res<String> {
         let c = account::session_config(&cfg_json)?;
         let out = self.engine.rejoin(c.sync).await.map_err(js_err)?;
-        Ok(serde_json::json!({"changed": out.changed, "applied": out.applied, "left_out": out.left_out}).to_string())
+        Ok(serde_json::json!({"changed": out.changed, "applied": out.put_back, "left_out": out.left_out}).to_string())
     }
 
     /// `uploadToServer` through a session: `{"changed": bool}`.

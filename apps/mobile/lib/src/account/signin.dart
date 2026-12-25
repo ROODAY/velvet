@@ -557,7 +557,7 @@ class SignIn {
       final password = p.password;
       if (password != null &&
           before.clientId == settings.lastClientId &&
-          await engine.knowsAccount(id) &&
+          await engine.knowsAccount(id, before.clientId) &&
           await engine.pendingUpload() == null) {
         // The server was restored to before this device's key.
         final now = await engine.putBack(
@@ -713,7 +713,7 @@ class SignIn {
     final last = p.cleared ? null : settings.lastClientId;
     // This replica synced this account before: what the server lost since, it
     // puts back.
-    if (last == id || (!p.cleared && await engine.knowsAccount(id))) {
+    if (last == id || (!p.cleared && await engine.knowsAccount(id, last))) {
       return _join(p, null);
     }
     final before = p.before;
@@ -751,7 +751,7 @@ class SignIn {
         done = DoneStep(r.applied, r.leftOut);
       } else {
         final r = await engine.joinSession(cfg, last, mode);
-        done = DoneStep(0, 0, r.putBack);
+        done = DoneStep(0, r.leftOut, r.putBack);
       }
     } on VelvetException catch (e) {
       if (e.code == 'other_tasks') {

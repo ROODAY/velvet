@@ -404,7 +404,6 @@ test("settings' local panel hides create account when signup is closed", async (
 // ---- what Settings offers when the server's tasks and this device's don't line up ----
 
 const MISMATCH = "This server's tasks don't match this device's. Choose which to keep.";
-const CHANGES_ADDED = /^(1 change from this device was|\d+ changes from this device were) added after the key change\.$/;
 
 /**
  * Adds a task on a device whose tasks last synced with another account, so what to keep is the person's choice. The
@@ -443,7 +442,7 @@ test("a history mismatch: use the server's tasks after a confirmation", async ({
   await expect(taskTitle(page, "Unsynced")).toHaveCount(0);
 });
 
-test("a history mismatch: merge, or add this device's changes and say how many", async ({ freshPage: page }) => {
+test("a history mismatch: merge, or add this device's changes", async ({ freshPage: page }) => {
   test.setTimeout(90_000);
   await signedUpWithTask(page, "Shared");
   await addDiverged(page, "Merged in");
@@ -456,7 +455,7 @@ test("a history mismatch: merge, or add this device's changes and say how many",
   await addDiverged(page, "Added on top");
   await expect(dialog.getByText(MISMATCH)).toBeVisible();
   await dialog.getByRole("button", { name: "Add this device's changes" }).click();
-  await expect(page.getByText(CHANGES_ADDED)).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.getByText(MISMATCH)).toHaveCount(0, { timeout: 15_000 });
   await expect(dialog.getByText(/^Synced /)).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).click();
   for (const t of ["Shared", "Merged in", "Added on top"]) await expect(taskTitle(page, t).first()).toBeVisible();

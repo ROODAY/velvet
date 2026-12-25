@@ -206,14 +206,33 @@ regularly (a nightly cron job is enough). After a restore:
   with that one;
 - Taskwarrior keeps its tasks, but it can't put back what the server lost. Its
   sync fails, at the latest when it has something to send. Sync a Velvet device
-  first, then move `~/.task/taskchampion.sqlite3` aside and run `task sync`.
-  Changes Taskwarrior hadn't sent are only in the file you moved;
+  first, then [start Taskwarrior over](#taskwarrior-after-a-restore);
 - an account created after the backup is gone, and so are sessions that
   signed in after it. Those devices sign in again.
 
 The backup holds only encrypted task data, but it also holds password hashes
 and session tokens, so keep it private. It is still useless without your 24
 words.
+
+### Taskwarrior after a restore
+
+This gives Taskwarrior the server's tasks, then adds the ones that only it had
+(it needs [jq](https://jqlang.org)):
+
+```sh
+task export > before.json
+mv ~/.task/taskchampion.sqlite3 ~/.task/taskchampion.old.sqlite3
+task sync
+task export > now.json
+jq -s '(.[1] | map(.uuid)) as $there
+  | .[0] | map(select(.uuid | IN($there[]) | not))' before.json now.json > missing.json
+task import missing.json
+task sync
+```
+
+Don't import `before.json` itself: it would replace newer changes from your
+other devices. An edit that Taskwarrior hadn't sent, to a task the server has,
+isn't added: look it up in `before.json` and make it again.
 
 ## Upgrades
 

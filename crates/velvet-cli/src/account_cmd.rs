@@ -99,13 +99,23 @@ impl Replayed {
     }
 }
 
-impl From<velvet_core::engine::RejoinOutcome> for Replayed {
-    fn from(o: velvet_core::engine::RejoinOutcome) -> Self {
+impl From<&SyncOutcome> for Replayed {
+    fn from(o: &SyncOutcome) -> Self {
         Replayed {
-            applied: o.applied,
+            applied: o.put_back,
             left_out: o.left_out,
         }
     }
+}
+
+/// [`Engine::rejoin`], with what it did with this device's changes.
+async fn rejoin(
+    engine: &Engine,
+    cfg: SyncConfig,
+) -> velvet_core::Result<(SyncOutcome, Option<Replayed>)> {
+    let out = engine.rejoin(cfg).await?;
+    let did = Replayed::from(&out);
+    Ok((out, Some(did)))
 }
 
 /// How `velvet login` treats this device's tasks.
@@ -385,9 +395,9 @@ fn pick_key(
         return Ok((key, KeySource::Given));
     }
     if account.is_some_and(|a| a.client_id != signed.client_id && same_account(&a, server, email)) {
-        eprintln!(
-            "This account's encryption key was replaced on another device: enter the new one."
-        );
+        // Another device's new key, or an older one if a restored server was
+        // put back by a device that has that.
+        eprintln!("This account now uses a different encryption key. A signed-in device shows it.");
     }
     let label = "Encryption key (24 words or the key; empty for a new account): ";
     let answer = if args.key_stdin {
@@ -425,7 +435,9 @@ async fn key_after_a_restore(
     let cfg = SyncConfig::session(server, session, signed.client_id, &key, format, false);
     if let Some(password) = password
         && read_last_client(dir) == Some(account.client_id)
-        && engine.knows_account(signed.client_id).await?
+        && engine
+            .knows_account(signed.client_id, Some(account.client_id))
+            .await?
         && engine.pending_upload().await?.is_none()
     {
         let api = api(server)?;
@@ -459,7 +471,9 @@ async fn signed_in(
         Some(key) => (key, KeySource::Given),
         None => pick_key(dir, args, server, email, &signed)?,
     };
-    let known = engine.knows_account(client_id).await?;
+    let known = engine
+        .knows_account(client_id, read_last_client(dir))
+        .await?;
     let cfg = SyncConfig::session(
         server,
         &signed.session,
@@ -537,7 +551,7 @@ async fn signed_in(
         && account
             .as_ref()
             .is_some_and(|a| a.client_id != client_id && same_account(a, server, email));
-    let mut replayed = Replayed::default();
+    let mut replayed = None;
     let outcome = match args.mode {
         Some(LoginMode::Upload) => {
             let pending = engine.pending_upload().await?;
@@ -552,14 +566,9 @@ async fn signed_in(
             engine.upload_to_server(cfg).await.map_err(explain)?
         }
         Some(LoginMode::Join(JoinMode::Rejoin)) => {
-            let out = engine.rejoin(cfg).await.map_err(explain)?;
-            replayed = out.into();
-            SyncOutcome {
-                changed: out.changed,
-                sent: false,
-                put_back: 0,
-                left_out: 0,
-            }
+            let (out, did) = rejoin(engine, cfg).await.map_err(explain)?;
+            replayed = did;
+            out
         }
         Some(LoginMode::Join(mode)) => engine.join(cfg, last, Some(mode)).await.map_err(explain)?,
         None if last == Some(client_id) || (known && !removed) => {
@@ -568,14 +577,9 @@ async fn signed_in(
             engine.join(cfg, last, None).await.map_err(explain)?
         }
         None if rotated => {
-            let out = engine.rejoin(cfg).await.map_err(explain)?;
-            replayed = out.into();
-            SyncOutcome {
-                changed: out.changed,
-                sent: false,
-                put_back: 0,
-                left_out: 0,
-            }
+            let (out, did) = rejoin(engine, cfg).await.map_err(explain)?;
+            replayed = did;
+            out
         }
         None => {
             // A device that synced this server under another client id may
@@ -653,17 +657,16 @@ async fn signed_in(
             "email": email,
             "server": server.as_str(),
             "changed": outcome.changed,
-            "put_back": outcome.put_back,
-            "applied": replayed.applied,
-            "left_out": replayed.left_out,
+            "put_back": if replayed.is_some() { 0 } else { outcome.put_back },
+            "applied": replayed.map_or(0, |r| r.applied),
+            "left_out": outcome.left_out,
         });
         if let Some(w) = words {
             v["words"] = serde_json::json!(w);
         }
         return print_json(&v);
     }
-    replayed.print();
-    print_put_back(&outcome);
+    print_changes(&outcome, replayed);
     println!("Signed in as {email} on {}.", host_of(server));
     Ok(())
 }
@@ -863,24 +866,14 @@ pub async fn sync(
     let result = match mode {
         None if last == Some(s.client_id) => {
             let synced = engine.sync_own(cfg).await;
-            synced.map(|o| (o, Replayed::default()))
+            synced.map(|o| (o, None))
         }
-        None => engine.sync(cfg).await.map(|o| (o, Replayed::default())),
-        Some(SyncMode::Rejoin) => engine.rejoin(cfg).await.map(|o| {
-            (
-                SyncOutcome {
-                    changed: o.changed,
-                    sent: false,
-                    put_back: 0,
-                    left_out: 0,
-                },
-                o.into(),
-            )
-        }),
+        None => engine.sync(cfg).await.map(|o| (o, None)),
+        Some(SyncMode::Rejoin) => rejoin(engine, cfg).await,
         Some(SyncMode::KeepServer) => engine
             .join(cfg, last, Some(JoinMode::KeepRemote))
             .await
-            .map(|o| (o, Replayed::default())),
+            .map(|o| (o, None)),
     };
     let (outcome, replayed) = match result {
         Ok(o) => o,
@@ -897,19 +890,25 @@ pub async fn sync(
         return print_json(&serde_json::json!({
             "changed": outcome.changed,
             "sent": outcome.sent,
-            "put_back": outcome.put_back,
-            "applied": replayed.applied,
-            "left_out": replayed.left_out,
+            "put_back": if replayed.is_some() { 0 } else { outcome.put_back },
+            "applied": replayed.map_or(0, |r| r.applied),
+            "left_out": outcome.left_out,
         }));
     }
-    replayed.print();
-    print_put_back(&outcome);
+    print_changes(&outcome, replayed);
     println!("{}", crate::sync_summary(&outcome));
     Ok(())
 }
 
-/// Says what a server that had lost tasks got back from this device.
-fn print_put_back(o: &SyncOutcome) {
+/// Says what was done with this device's changes, by a rejoin or for a server
+/// that had lost tasks.
+fn print_changes(o: &SyncOutcome, replayed: Option<Replayed>) {
+    if let Some(replayed) = replayed {
+        return replayed.print();
+    }
+    if o.left_out > 0 {
+        println!("{}", changes_left_out(o.left_out));
+    }
     match o.put_back {
         0 => {}
         1 => println!("The server was missing 1 change. This device put it back."),
@@ -975,7 +974,8 @@ async fn rejected_why(
         Err(_) => return e.into(),
     };
     if me.client_id != client_id {
-        if engine.knows_account(me.client_id).await.unwrap_or(false) {
+        let known = engine.knows_account(me.client_id, Some(client_id)).await;
+        if known.unwrap_or(false) {
             return anyhow!(
                 "Your server was restored to before you changed your key. Run `velvet login` to put your tasks back."
             );
@@ -2181,7 +2181,7 @@ async fn finish_adopted(
     let moved = engine.rejoin(cfg).await.map_err(|e| {
         anyhow!("{ROTATION_FINISHED} It couldn't sync yet: {e}. Run `velvet sync --rejoin`.")
     })?;
-    Ok(moved.into())
+    Ok(Replayed::from(&moved))
 }
 
 fn report_adopted(json: bool, replayed: Replayed) -> Result<()> {
@@ -2352,7 +2352,8 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
         eprintln!("warning: {e}");
     }
     let cfg = SyncConfig::session(&s.server, &s.session, pending, &new_key, format, false);
-    let moved = engine.rejoin(cfg).await.map_err(|e| {
+    let moved = engine.rejoin(cfg).await.map(|o| Replayed::from(&o));
+    let moved = moved.map_err(|e| {
         anyhow!(
             "The key was replaced, but this device couldn't switch to it yet: {e}. Run `velvet sync --rejoin`."
         )
@@ -2369,7 +2370,7 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
             "left_out": moved.left_out,
         }));
     }
-    Replayed::from(moved).print();
+    moved.print();
     println!(
         "Replaced the encryption key. Your other devices are signed out: sign in on each with the new words."
     );

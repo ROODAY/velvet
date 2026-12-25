@@ -176,6 +176,54 @@ fn login_with_a_wrong_key_saves_nothing() {
     assert!(!a.join("session.token").exists());
 }
 
+/// A server restored to before the key was replaced: the password is enough,
+/// also for the next device.
+#[test]
+fn login_puts_the_account_back_after_a_restore() {
+    let Some(mut srv) = spawn_velvet_server() else {
+        return;
+    };
+    let (a, acct, _) = cli_device(&srv);
+    let a = a.path();
+    ok(a, &["add", "before"]);
+    ok(a, &["sync"]);
+    // The backup, which has the accounts and tasks as of now.
+    let mut restored = spawn_velvet_server_with_accounts_of(&srv).unwrap();
+    restored.restore(&srv.backup());
+    let out = run(a, &["key", "rotate", "--yes"], &password_line());
+    let words = words_in(&out.stdout);
+    ok(a, &["add", "after"]);
+    ok(a, &["sync"]);
+    let b = tempfile::tempdir().unwrap();
+    let b = b.path();
+    login_ok(b, &srv.url, &acct.email, &[&words], &[]);
+    ok(b, &["add", "offline on b"]);
+    for data in [a, b] {
+        for file in std::fs::read_dir(data).unwrap() {
+            let file = file.unwrap().path();
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                std::fs::write(file, text.replace(&srv.url, &restored.url)).unwrap();
+            }
+        }
+    }
+
+    let err = fail(a, &["sync"]);
+    let why = "Your server was restored to before you changed your key.";
+    assert!(err.contains(why) && err.contains("`velvet login`"), "{err}");
+    let key = std::fs::read_to_string(a.join("encryption.key")).unwrap();
+    let out = login_ok(a, &restored.url, &acct.email, &[], &[]);
+    assert!(out.stderr.contains(&format!("{why} Your tasks are back.")));
+    // The other one finds it done, with the key it has.
+    let out = login_ok(b, &restored.url, &acct.email, &[], &[]);
+    assert!(!out.all().contains(why), "{}", out.all());
+    ok(a, &["sync"]);
+    for data in [a, b] {
+        assert_eq!(cli_titles(data), ["after", "before", "offline on b"]);
+        let has = std::fs::read_to_string(data.join("encryption.key")).unwrap();
+        assert_eq!(has.trim(), key.trim());
+    }
+}
+
 #[test]
 fn login_after_rotation_rejoins_and_reports() {
     let Some(srv) = spawn_velvet_server() else {
@@ -1476,7 +1524,7 @@ fn key_rotate_end_to_end() {
     let out = login_ok(b, &srv.url, &acct.email, &[&new_words], &[]);
     assert!(
         out.stderr
-            .contains("This account's encryption key was replaced"),
+            .contains("This account now uses a different encryption key."),
         "{}",
         out.all()
     );

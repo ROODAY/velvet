@@ -684,11 +684,14 @@ fn wire__crate__api__engine__knows_account_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_client_id = <String>::sse_decode(&mut deserializer);
+            let api_last_client_id = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::types::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::engine::knows_account(api_client_id).await?;
+                        let output_ok =
+                            crate::api::engine::knows_account(api_client_id, api_last_client_id)
+                                .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -3996,9 +3999,11 @@ impl SseDecode for crate::api::types::SyncResultDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_changed = <bool>::sse_decode(deserializer);
         let mut var_putBack = <u32>::sse_decode(deserializer);
+        let mut var_leftOut = <u32>::sse_decode(deserializer);
         return crate::api::types::SyncResultDto {
             changed: var_changed,
             put_back: var_putBack,
+            left_out: var_leftOut,
         };
     }
 }
@@ -5658,6 +5663,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SyncResultDto {
         [
             self.changed.into_into_dart().into_dart(),
             self.put_back.into_into_dart().into_dart(),
+            self.left_out.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7173,6 +7179,7 @@ impl SseEncode for crate::api::types::SyncResultDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.changed, serializer);
         <u32>::sse_encode(self.put_back, serializer);
+        <u32>::sse_encode(self.left_out, serializer);
     }
 }
 

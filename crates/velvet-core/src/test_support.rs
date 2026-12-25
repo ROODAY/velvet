@@ -536,9 +536,31 @@ pub enum Fault {
 pub struct FaultProxy {
     pub url: String,
     faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault, usize)>>>,
+    /// Routes that fail once more.
+    once: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    /// What to do before the next request to a route goes on.
+    first: std::sync::Arc<std::sync::Mutex<Option<ForRoute>>>,
 }
 
+type ForRoute = (String, Box<dyn FnOnce() + Send>);
+
 impl FaultProxy {
+    /// Refuses the next request whose path contains `route`.
+    pub fn refuse_once(&self, route: &str) {
+        self.once.lock().unwrap().push(route.to_string());
+    }
+
+    /// Runs `f` before the next request whose path contains `route` goes on;
+    /// nothing else goes through meanwhile.
+    pub fn before(&self, route: &str, f: impl FnOnce() + Send + 'static) {
+        *self.first.lock().unwrap() = Some((route.to_string(), Box::new(f)));
+    }
+
+    /// Whether every [`FaultProxy::refuse_once`] took effect.
+    pub fn refused(&self) -> bool {
+        self.once.lock().unwrap().is_empty()
+    }
+
     /// Fails every request whose path contains `route` (e.g. `"add-version"`).
     pub fn fail(&self, route: &str, fault: Fault) {
         self.fail_after(route, fault, 0);
@@ -576,6 +598,10 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
         listener.local_addr().expect("local address")
     );
     let shared = faults.clone();
+    let once = std::sync::Arc::<std::sync::Mutex<Vec<String>>>::default();
+    let next = once.clone();
+    let first = std::sync::Arc::<std::sync::Mutex<Option<ForRoute>>>::default();
+    let earlier = first.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
@@ -605,6 +631,11 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
             head.push_str("Connection: close\r\n\r\n");
             let mut body = Vec::new();
             let _ = reader.by_ref().take(len as u64).read_to_end(&mut body);
+            let of_route = |f: &mut ForRoute| path.contains(f.0.as_str());
+            let run = earlier.lock().unwrap().take_if(of_route);
+            if let Some((_, f)) = run {
+                f();
+            }
             let fault = shared
                 .lock()
                 .unwrap()
@@ -618,7 +649,12 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
                     }
                 });
             const FAILED: &str = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            if fault == Some(Fault::Refuse) {
+            let refused = {
+                let mut next = next.lock().unwrap();
+                let at = next.iter().position(|route| path.contains(route.as_str()));
+                at.map(|at| next.remove(at))
+            };
+            if fault == Some(Fault::Refuse) || refused.is_some() {
                 let _ = stream.write_all(FAILED.as_bytes());
                 continue;
             }
@@ -635,7 +671,12 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
             }
         }
     });
-    FaultProxy { url, faults }
+    FaultProxy {
+        url,
+        faults,
+        once,
+        first,
+    }
 }
 
 #[cfg(test)]

@@ -216,8 +216,8 @@ abstract class EngineApi {
   );
 
   /// This device had the account under [clientId], now or before its key was
-  /// replaced.
-  Future<bool> knowsAccount(String clientId);
+  /// replaced. [lastClientId]: of the account it last synced with.
+  Future<bool> knowsAccount(String clientId, String? lastClientId);
 
   /// The server was restored to before this device's key ([cfg]: its client id
   /// from then, and this device's key): puts the account back under that key.
@@ -663,8 +663,10 @@ class RustEngineApi implements EngineApi {
   );
 
   @override
-  Future<bool> knowsAccount(String clientId) =>
-      _guardAsync(() => rust.knowsAccount(clientId: clientId));
+  Future<bool> knowsAccount(String clientId, String? lastClientId) =>
+      _guardAsync(
+        () => rust.knowsAccount(clientId: clientId, lastClientId: lastClientId),
+      );
 
   @override
   Future<SyncResultDto> uploadSession(SessionConfigDto cfg) =>

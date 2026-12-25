@@ -114,7 +114,11 @@ void main() {
 
     test('a plain sync goes through the session', () async {
       final r = await rig();
-      r.engine.syncResult = const SyncResultDto(changed: true, putBack: 0);
+      r.engine.syncResult = const SyncResultDto(
+        changed: true,
+        putBack: 0,
+        leftOut: 0,
+      );
       final a = await syncAttempt(r.deps);
       expect(a.status, SyncStatus.idle);
       expect(a.synced, isTrue);
@@ -402,10 +406,15 @@ void main() {
 
     test('says what this device put back', () async {
       final r = await rig();
-      r.engine.syncResult = const SyncResultDto(changed: false, putBack: 2);
+      r.engine.syncResult = const SyncResultDto(
+        changed: false,
+        putBack: 2,
+        leftOut: 1,
+      );
       final a = await syncAttempt(r.deps);
       expect(a.synced, isTrue);
       expect(a.putBack, 2);
+      expect(a.leftOut, 1);
     });
 
     test('a join that needs a choice is history_mismatch', () async {
@@ -661,7 +670,7 @@ void main() {
         'joinSession',
         (_) => r.backend.write('session', token2).then<SyncResultDto>((_) {
           r.settings.lastClientId = other; // the new sign-in's join
-          return const SyncResultDto(changed: false, putBack: 0);
+          return const SyncResultDto(changed: false, putBack: 0, leftOut: 0);
         }),
       );
       await syncAttempt(background(r));

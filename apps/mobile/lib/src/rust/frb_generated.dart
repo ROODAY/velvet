@@ -149,7 +149,10 @@ abstract class RustLibApi extends BaseApi {
 
   String crateApiAccountKeyWords({required String raw});
 
-  Future<bool> crateApiEngineKnowsAccount({required String clientId});
+  Future<bool> crateApiEngineKnowsAccount({
+    required String clientId,
+    String? lastClientId,
+  });
 
   ListViewDto crateApiEngineListView({
     required ListKeyDto key,
@@ -881,12 +884,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "key_words", argNames: ["raw"]);
 
   @override
-  Future<bool> crateApiEngineKnowsAccount({required String clientId}) {
+  Future<bool> crateApiEngineKnowsAccount({
+    required String clientId,
+    String? lastClientId,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(clientId, serializer);
+          sse_encode_opt_String(lastClientId, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -899,14 +906,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiEngineKnowsAccountConstMeta,
-        argValues: [clientId],
+        argValues: [clientId, lastClientId],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiEngineKnowsAccountConstMeta =>
-      const TaskConstMeta(debugName: "knows_account", argNames: ["clientId"]);
+  TaskConstMeta get kCrateApiEngineKnowsAccountConstMeta => const TaskConstMeta(
+    debugName: "knows_account",
+    argNames: ["clientId", "lastClientId"],
+  );
 
   @override
   ListViewDto crateApiEngineListView({
@@ -3603,11 +3612,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SyncResultDto dco_decode_sync_result_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return SyncResultDto(
       changed: dco_decode_bool(arr[0]),
       putBack: dco_decode_u_32(arr[1]),
+      leftOut: dco_decode_u_32(arr[2]),
     );
   }
 
@@ -5258,7 +5268,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_changed = sse_decode_bool(deserializer);
     var var_putBack = sse_decode_u_32(deserializer);
-    return SyncResultDto(changed: var_changed, putBack: var_putBack);
+    var var_leftOut = sse_decode_u_32(deserializer);
+    return SyncResultDto(
+      changed: var_changed,
+      putBack: var_putBack,
+      leftOut: var_leftOut,
+    );
   }
 
   @protected
@@ -6803,6 +6818,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self.changed, serializer);
     sse_encode_u_32(self.putBack, serializer);
+    sse_encode_u_32(self.leftOut, serializer);
   }
 
   @protected

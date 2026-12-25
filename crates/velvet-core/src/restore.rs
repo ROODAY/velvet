@@ -11,7 +11,9 @@
 //! - what this device hasn't changed since the last version it saw gives way;
 //! - otherwise the later change wins, by the times of the operations. Where one
 //!   isn't known, the record's `modified` is the latest it can be, and the value
-//!   that the other side's change replaced is the older one.
+//!   that the other side's change replaced is the older one. Such a time is
+//!   marked as a guess when it is sent ([`GUESS`]), and never beats what was
+//!   changed offline here.
 //!
 //! A property that was removed leaves nothing in the record, so its removal is
 //! sent too: another device may still have the value.
@@ -19,11 +21,13 @@
 //! The server keeps its history, so a record it lacks was lost with a version,
 //! unless the history says that it was removed.
 //!
-//! The same is done after the account's key was replaced, which starts a new
-//! history, and when a restored server has the account again as it was before
-//! that. The device that replaces the key uploads all it has, also what was
-//! deleted ([`everything`]), so what is missing there is only what that device
-//! never had.
+//! The same is done after the account's key was replaced. The new history starts
+//! with every change of the old one ([`History::operations`]), so a device that
+//! comes back finds what it had among the values that were replaced since, also
+//! when it doesn't know when it got it.
+//!
+//! When a restored server has the account again as it was before that, a device
+//! with the newer key uploads what it has ([`everything`]).
 
 use crate::error::{Result, VelvetError};
 use crate::keys::{
@@ -91,6 +95,30 @@ pub(crate) struct History {
 }
 
 impl History {
+    /// All changes in it, as they were made.
+    pub(crate) fn operations(&self) -> Vec<Operation> {
+        let mut live = HashSet::new();
+        let ops = self.versions.iter().flat_map(|(_, ops)| ops);
+        ops.filter_map(|op| match op {
+            Op::Create { uuid } => live
+                .insert(*uuid)
+                .then_some(Operation::Create { uuid: *uuid }),
+            Op::Delete { uuid } => live.remove(uuid).then(|| Operation::Delete {
+                uuid: *uuid,
+                old_task: TaskMap::new(),
+            }),
+            Op::Update {
+                uuid,
+                property,
+                value,
+                timestamp,
+            } => live
+                .contains(uuid)
+                .then(|| update(*uuid, property, None, value.as_ref(), *timestamp)),
+        })
+        .collect()
+    }
+
     /// For the journal of a device that combined with it.
     pub(crate) fn entry(&self, account: Option<Uuid>) -> Entry {
         let versions = self.versions.iter().map(|(id, _)| *id).collect();
@@ -106,8 +134,14 @@ impl History {
 /// Reads the server's whole history.
 pub(crate) async fn fetch(server: &mut dyn Server) -> Result<History> {
     let mut history = History::default();
-    let mut met = HashSet::new();
-    let mut last = Uuid::nil();
+    fetch_more(server, &mut history).await?;
+    Ok(history)
+}
+
+/// Reads what comes after `history`. A failure keeps what was read until then.
+pub(crate) async fn fetch_more(server: &mut dyn Server, history: &mut History) -> Result<()> {
+    let mut met: HashSet<Uuid> = history.versions.iter().map(|(id, _)| *id).collect();
+    let mut last = history.versions.last().map_or(Uuid::nil(), |(id, _)| *id);
     while let GetVersionResult::Version {
         version_id,
         history_segment,
@@ -123,7 +157,7 @@ pub(crate) async fn fetch(server: &mut dyn Server) -> Result<History> {
         history.versions.push((version_id, read(&history_segment)?));
         last = version_id;
     }
-    Ok(history)
+    Ok(())
 }
 
 fn goes_round() -> VelvetError {
@@ -194,12 +228,15 @@ struct When {
     exact: bool,
 }
 
-/// The time of an operation. A whole second is a record's `modified`, sent for
+/// So many nanoseconds after a whole second is a record's `modified`, sent for
 /// want of the time itself.
+const GUESS: u32 = 1;
+
+/// The time of an operation.
 fn time_of(timestamp: DateTime<Utc>) -> When {
     When {
         at: timestamp,
-        exact: timestamp.timestamp_subsec_nanos() != 0,
+        exact: timestamp.timestamp_subsec_nanos() != GUESS,
     }
 }
 
@@ -363,17 +400,13 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
     };
     let when = |uuid: Uuid, property: &str, map: &TaskMap| -> When {
         if let Some(u) = local.edits.get(&(uuid, property.to_string())) {
-            return When {
-                at: u.at,
-                exact: true,
-            };
+            return time_of(u.at);
         }
         if let Some(at) = journal.changed(uuid, property) {
             return time_of(at);
         }
         // What changed since the last sync is above.
-        let at = synced_at(uuid, map);
-        When { at, exact: false }
+        time_of(synced_at(uuid, map) + chrono::Duration::nanoseconds(GUESS.into()))
     };
 
     let mut edited: HashMap<Uuid, Vec<&str>> = HashMap::new();
@@ -500,6 +533,7 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                             mine,
                             cell,
                             at,
+                            unsynced: local.edits.contains_key(&(uuid, k.clone())),
                         });
                     rows.push((k, mine, theirs, stays, at.at, cell.when.at, at.exact));
                 }
@@ -577,6 +611,8 @@ struct MineOrTheirs<'a> {
     mine: Option<&'a String>,
     cell: &'a Cell,
     at: When,
+    /// It was changed here since the last sync.
+    unsynced: bool,
 }
 
 /// Whether this device's value of a property stays (see the module's text).
@@ -589,37 +625,58 @@ fn mine_stays(p: MineOrTheirs<'_>) -> bool {
     if !p.at.exact && p.cell.past.iter().any(|v| v.as_ref() == p.mine) {
         return false;
     }
+    if p.unsynced && p.at.exact && !p.cell.when.exact {
+        return true;
+    }
     p.at.at > p.cell.when.at
 }
 
-/// The account's client ids, from the properties of the settings record: a
-/// replaced key changes them. A device that knows an earlier one has the same
-/// tasks, and a server that has the account under an earlier one was restored
-/// from a backup. A copy of the record in another account has the ids of the
-/// first. Each has a property of its own, so that none is lost whatever two
-/// devices say, and whatever their clocks.
-pub(crate) fn account_ids<'a>(settings: impl Iterator<Item = &'a String>) -> HashSet<Uuid> {
-    let ids = settings.filter_map(|p| p.strip_prefix(ACCOUNT_PREFIX)?.parse().ok());
+/// An account's client id, and the one that replaced it with a new key.
+pub(crate) type Renewed = (Uuid, Uuid);
+
+/// The replaced client ids in the properties of a settings record. Each has a
+/// property of its own, so that none is lost whatever two devices say, and
+/// whatever their clocks. A record that was merged or copied into another account
+/// has some that aren't about it: [`earlier`] finds the way.
+pub(crate) fn renewed<'a>(settings: impl Iterator<Item = &'a String>) -> HashSet<Renewed> {
+    let ids = settings.filter_map(|p| {
+        let (from, to) = p.strip_prefix(ACCOUNT_PREFIX)?.split_once('.')?;
+        Some((from.parse().ok()?, to.parse().ok()?))
+    });
     ids.collect()
+}
+
+/// `id` and the client ids that its account had before. A device that knows an
+/// earlier one has the same tasks, and a server that has the account under an
+/// earlier one was restored from a backup.
+pub(crate) fn earlier(id: Uuid, renewed: &HashSet<Renewed>) -> HashSet<Uuid> {
+    let mut all = HashSet::from([id]);
+    while let Some((from, _)) = renewed
+        .iter()
+        .find(|(from, to)| all.contains(to) && !all.contains(from))
+    {
+        all.insert(*from);
+    }
+    all
+}
+
+/// Notes `renewed` in the settings that `ops` make, if they make any.
+pub(crate) fn note_renewed(ops: &mut Vec<Operation>, renewed: &[Renewed]) {
+    let settings = |op: &Operation| matches!(op, Operation::Create { uuid } if *uuid == META_UUID);
+    if !ops.iter().any(settings) {
+        return;
+    }
+    for (from, to) in renewed {
+        let property = format!("{ACCOUNT_PREFIX}{from}.{to}");
+        let set = "x".to_string();
+        ops.push(update(META_UUID, &property, None, Some(&set), Utc::now()));
+    }
 }
 
 /// All that this device has, as changes with the times they were made at, for
 /// an account that is empty. With what was deleted: a device that comes later
 /// may not have heard of it.
-/// `accounts`: the client ids it has and had, if it is this device's own.
-pub(crate) fn everything(
-    device: &Device,
-    accounts: Option<HashSet<Uuid>>,
-) -> Result<Vec<Operation>> {
-    let empty = History::default();
-    let mut all = plan(device, &empty, true)?.unwrap_or_default().give;
-    if let Some(settings) = device.records.get(&META_UUID) {
-        let known = account_ids(settings.keys());
-        for id in accounts.iter().flatten().filter(|id| !known.contains(id)) {
-            let property = format!("{ACCOUNT_PREFIX}{id}");
-            let set = "x".to_string();
-            all.push(update(META_UUID, &property, None, Some(&set), Utc::now()));
-        }
-    }
-    Ok(all)
+pub(crate) fn everything(device: &Device) -> Result<Vec<Operation>> {
+    let plan = plan(device, &History::default(), true)?;
+    Ok(plan.unwrap_or_default().give)
 }

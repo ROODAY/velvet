@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ServerInfo } from "../core/generated/ServerInfo";
 import { type SignInDeps, changesAdded, changesReport, createSignIn } from "./signin";
 import { toErrorBody } from "./rpc";
-import { chooseLocalOnly, deviceModeOf } from "./session";
+import { type PutBack, chooseLocalOnly, deviceModeOf } from "./session";
 import { type SettingsMap, createSettings, memoryKv } from "./settings";
 
 const SERVER = "https://tasks.example.com/sync";
@@ -96,7 +96,7 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
     },
     joinSession: (_cfg, last, mode) => {
       log.push(`join last=${last} mode=${mode}`);
-      return Promise.resolve(0);
+      return Promise.resolve({ putBack: 0, leftOut: 0 });
     },
     rejoin: () => {
       log.push("rejoin");
@@ -229,8 +229,8 @@ describe("sign-in", () => {
 
   // Rule 6: the mode.
   it("the same account puts back what the server lost, without a question", async () => {
-    const f = fakes({ account: { email: EMAIL, clientId: ID, keyFormat: 2 }, encryptionKey: KEY, server: SERVER, lastClientId: ID }, { data: "no_data" }, { joinSession: () => Promise.resolve(2) });
-    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0, leftOut: 0, putBack: 2 });
+    const f = fakes({ account: { email: EMAIL, clientId: ID, keyFormat: 2 }, encryptionKey: KEY, server: SERVER, lastClientId: ID }, { data: "no_data" }, { joinSession: () => Promise.resolve({ putBack: 2, leftOut: 1 }) });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0, leftOut: 1, putBack: 2 });
   });
 
   // The server was restored to before this device's key: the password is enough.
@@ -382,7 +382,7 @@ describe("sign-in", () => {
 
   it("cancel during a join stores nothing", async () => {
     let finish = () => {};
-    const f = fakes({}, {}, { joinSession: () => new Promise<number>((resolve) => (finish = () => resolve(0))) });
+    const f = fakes({}, {}, { joinSession: () => new Promise<PutBack>((resolve) => (finish = () => resolve({ putBack: 0, leftOut: 0 }))) });
     await f.signIn.login(SERVER, EMAIL, "pw");
     const step = f.signIn.key(KEY);
     await expect.poll(() => f.log.includes("check right")).toBe(true);

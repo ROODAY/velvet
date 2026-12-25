@@ -40,6 +40,8 @@ struct State {
     loses_answer: bool,
     /// What it holds from the next upload on: another device was faster.
     meanwhile: Option<Held>,
+    /// Reads fail once this many more were answered.
+    unread_after: Option<usize>,
     requests: usize,
 }
 
@@ -118,6 +120,16 @@ impl Server for Cloud {
     async fn get_child_version(&mut self, parent: VersionId) -> TcResult<GetVersionResult> {
         let mut s = self.0.borrow_mut();
         s.requests += 1;
+        match &mut s.unread_after {
+            Some(0) => {
+                return Err(status(
+                    &format!("get-child-version/{parent}"),
+                    "500 Stopped",
+                ));
+            }
+            Some(n) => *n -= 1,
+            None => {}
+        }
         let found = s.held.versions.iter().find(|v| v.1 == parent);
         if let Some((version_id, parent_version_id, seg)) = found.cloned() {
             return Ok(GetVersionResult::Version {
@@ -187,34 +199,39 @@ async fn sync(s: &mut Mem, cloud: &Cloud) -> crate::sync::SyncOutcome {
     out
 }
 
-/// Moves the account of `cloud` to a new client id with all that `s` has, as
-/// [`crate::rotation`] does it. `s` had it under `has`.
-async fn new_key(s: &mut Mem, has: Uuid, cloud: &Cloud, id: Uuid) {
-    let mut accounts = s.accounts().await.unwrap();
-    accounts.extend([has, id]);
-    let ids = accounts.len() as i64;
-    let mut all = s.everything(Some(accounts)).await.unwrap();
-    // By a clock that is further behind each time.
-    if let Some(Operation::Update { timestamp, .. }) = all.last_mut() {
-        *timestamp -= chrono::Duration::days(ids);
-    }
-    let mut copy = open().await;
-    copy.commit_as_is(all).await.unwrap();
+/// Moves the account of `cloud` to a new client id with all that it has, as
+/// [`crate::rotation::prepare`] does it.
+async fn new_key(cloud: &Cloud, id: Uuid) {
+    let history = crate::restore::fetch(&mut *cloud.server()).await.unwrap();
+    upload(history.operations(), &[cloud.backup().account], cloud, id).await;
+}
+
+/// The same with what `s` has, which had the account under `has`, as
+/// [`crate::rotation::put_back`] does it.
+async fn put_back(s: &mut Mem, has: Uuid, cloud: &Cloud, id: Uuid) {
+    let all = s.everything().await.unwrap();
+    upload(all, &[cloud.backup().account, has], cloud, id).await;
+}
+
+async fn upload(ops: Operations, before: &[Uuid], cloud: &Cloud, id: Uuid) {
     let renewed = Cloud::new(cloud.0.borrow().snapshots);
-    sync(&mut copy, &renewed).await;
+    let before: Vec<_> = before.iter().map(|from| (*from, id)).collect();
+    let server = &mut renewed.server();
+    crate::rotation::upload(ops, &before, server).await.unwrap();
     cloud.restore(Held {
         account: id,
         ..renewed.backup()
     });
 }
 
-/// Whether `s` may go on with the account that `cloud` has now without a
-/// question, as [`crate::engine`] decides it.
-async fn is_own(s: &mut Mem, cloud: &Cloud) -> bool {
+/// Whether `s`, which had the account under `has`, may go on with the one that
+/// `cloud` has now without a question, as [`crate::engine`] decides it.
+async fn is_own(s: &mut Mem, has: Uuid, cloud: &Cloud) -> bool {
     let now = cloud.backup().account;
-    let new = s.accounts().await.unwrap().is_empty();
     let there = crate::join::probe_remote_on(&mut cloud.server()).await;
-    new || s.is_own(now, None, &there.unwrap().accounts).await.unwrap()
+    let last = (!has.is_nil()).then_some(has);
+    let there = there.unwrap().renewed;
+    last.is_none() || s.is_own(now, last, &there).await.unwrap()
 }
 
 async fn sync_in_turn(a: &mut Mem, b: &mut Mem, a_first: bool, cloud: &Cloud) {
@@ -624,10 +641,9 @@ async fn a_task_purged_after_the_backup() {
         sync(&mut a, &cloud).await;
         at(&mut a, 80);
         if renewed {
-            new_key(&mut a, old, &cloud, new).await;
+            new_key(&cloud, new).await;
             a.syncs_with(Some(new));
             sync(&mut a, &cloud).await;
-            assert_eq!(a.accounts().await.unwrap(), HashSet::from([old, new]));
         }
         a.add_task(task("T3", &ListKey::MyTasks)).await.unwrap();
         sync(&mut a, &cloud).await;
@@ -697,7 +713,7 @@ async fn offline_changes_meet_a_new_key() {
         a.update_task(starred, star).await.unwrap();
         sync(&mut a, &cloud).await;
         if renewed {
-            new_key(&mut a, Uuid::nil(), &cloud, Uuid::from_u128(2)).await;
+            new_key(&cloud, Uuid::from_u128(2)).await;
         }
         let out = sync(&mut b, &cloud).await;
         if renewed {
@@ -706,6 +722,96 @@ async fn offline_changes_meet_a_new_key() {
         assert_same(&mut [&mut a, &mut b], &cloud).await;
         assert_eq!(titles(&a), ["by b", "newer by a", "newer by b"]);
         assert!(a.index().task(starred).unwrap().starred_at.is_some());
+    }
+}
+
+/// A device that doesn't know when anything was changed comes back after a new
+/// key. A change that others made while it was away counts, also one that is
+/// older than what this device last saw, as it was sent late.
+#[tokio::test]
+async fn without_a_journal_after_a_new_key() {
+    let cloud = Cloud::new(true);
+    let (mut a, mut b, ..) = four_tasks(&cloud).await;
+    let mut late = open().await;
+    sync(&mut late, &cloud).await;
+    let [edit, delete, complete] = ["edit", "delete", "complete"].map(|t| id_of(&a, t));
+    at(&mut late, 100);
+    late.update_task(edit, title("sent late")).await.unwrap();
+    late.delete_task(delete).await.unwrap();
+    at(&mut a, 200);
+    for id in [edit, delete] {
+        a.set_details(id, "seen by b").await;
+    }
+    sync(&mut a, &cloud).await;
+    sync(&mut b, &cloud).await;
+    b.journal_new().clear();
+    b.noted_to = None;
+    at(&mut b, 300);
+    b.update_task(complete, title("by b")).await.unwrap();
+    sync(&mut late, &cloud).await;
+    // As Taskwarrior does it.
+    let purged = id_of(&a, "move").0;
+    let mut purge = Operations::new();
+    let data = a.load_data(purged).await.unwrap();
+    data.unwrap().delete(&mut purge);
+    a.commit_as_is(purge).await.unwrap();
+    sync(&mut a, &cloud).await;
+    new_key(&cloud, Uuid::from_u128(2)).await;
+    sync(&mut b, &cloud).await;
+    assert_same(&mut [&mut a, &mut b], &cloud).await;
+    assert_eq!(titles(&a), ["by b", "sent late"]);
+    // Told which account it has, it still knows the one before.
+    b.journal_new().clear();
+    let (old, new) = (Uuid::nil(), Uuid::from_u128(2));
+    assert_eq!(
+        b.accounts(Some(new)).await.unwrap(),
+        HashSet::from([old, new])
+    );
+    assert!(b.accounts(None).await.unwrap().is_empty());
+}
+
+/// A device that has guessed times brings a change back that the server lost.
+/// They stay guesses there: a change made offline meanwhile, whose time is
+/// known, counts as later. Also when the device was stopped before it sent them.
+#[tokio::test]
+async fn a_guess_gives_way() {
+    for new_key in [true, false] {
+        let cloud = Cloud::new(false);
+        let (mut a, mut b, ..) = four_tasks(&cloud).await;
+        let mut late = open().await;
+        sync(&mut late, &cloud).await;
+        let backup = cloud.backup();
+        let edit = id_of(&a, "edit");
+        at(&mut a, 100);
+        a.update_task(edit, title("by a")).await.unwrap();
+        at(&mut late, 150);
+        late.update_task(edit, title("later")).await.unwrap();
+        at(&mut a, 200);
+        a.set_details(edit, "last").await;
+        sync(&mut a, &cloud).await;
+        sync(&mut b, &cloud).await;
+        b.journal_new().clear();
+        b.noted_to = None;
+        cloud.restore(backup);
+        if new_key {
+            put_back(&mut b, Uuid::nil(), &cloud, Uuid::from_u128(2)).await;
+        } else {
+            cloud.dies_after(Some(0));
+            let stopped = b.sync_own_with(&mut cloud.server(), false).await;
+            assert!(stopped.is_err());
+            cloud.dies_after(None);
+            sync(&mut a, &cloud).await;
+        }
+        sync(&mut late, &cloud).await;
+        sync(&mut b, &cloud).await;
+        sync(&mut a, &cloud).await;
+        assert_same(&mut [&mut a, &mut b, &mut late], &cloud).await;
+        let task = a.index().task(edit).unwrap();
+        assert_eq!(
+            (&*task.title, &*task.details),
+            ("later", "last"),
+            "{new_key}"
+        );
     }
 }
 
@@ -1065,25 +1171,60 @@ async fn change(s: &mut Mem, dice: &mut Dice, step: usize, work: &ListKey) {
 }
 
 /// `s`, which had the account under `has`, syncs, or signs in again after its
-/// key was replaced or a restored server took that back.
-async fn comes_back(s: &mut Mem, has: &mut Uuid, cloud: &Cloud, dice: &mut Dice) {
+/// key was replaced or a restored server took that back. With `doubts` it is
+/// stopped before it has read all it lacks, or loses its journal.
+async fn comes_back(s: &mut Mem, has: &mut Uuid, cloud: &Cloud, dice: &mut Dice, doubts: bool) {
     let now = cloud.backup().account;
-    if !is_own(s, cloud).await {
+    if !is_own(s, *has, cloud).await {
         // Emptied, and not known to be the same: that takes another device.
         assert!(cloud.backup().versions.is_empty());
         return;
     }
-    let earlier = *has != now && s.accounts().await.unwrap().contains(&now);
+    let earlier = *has != now && s.accounts(Some(*has)).await.unwrap().contains(&now);
     // Otherwise with the earlier key.
-    if earlier && dice.roll(4) != 0 {
-        new_key(s, *has, cloud, dice.id()).await;
+    let puts_back = earlier && dice.roll(4) != 0;
+    if puts_back {
+        put_back(s, *has, cloud, dice.id()).await;
     }
-    *has = cloud.backup().account;
-    s.syncs_with(Some(*has));
-    sync(s, cloud).await;
+    let now = cloud.backup().account;
+    s.syncs_with(Some(now));
+    if !doubts || puts_back || dice.roll(3) == 0 {
+        sync(s, cloud).await;
+        *has = now;
+        return;
+    }
+    if dice.roll(3) == 0 {
+        s.journal_new().clear();
+        s.noted_to = None;
+        s.syncs_with(Some(now));
+    }
+    cloud.0.borrow_mut().unread_after = Some(dice.roll(12));
+    if s.sync_own_with(&mut cloud.server(), false).await.is_ok() {
+        *has = now;
+        while s.gap.is_some() {
+            let read = s.read_earlier_from(&mut cloud.server(), 3).await;
+            if read.is_err() {
+                break;
+            }
+        }
+    }
+    cloud.0.borrow_mut().unread_after = None;
 }
 
-async fn one_run(seed: u64, snapshots: bool) {
+/// What happens in a run at random.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Run {
+    /// The server loses what it had; everybody knows when they changed what.
+    Disasters,
+    /// Some don't know that, as requests fail and journals get lost. The server
+    /// loses nothing.
+    Doubts,
+    /// Both. An older change may win then, but no task is lost.
+    Both,
+}
+
+async fn one_run(seed: u64, snapshots: bool, run: Run) {
+    let doubts = run != Run::Disasters;
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let cloud = Cloud::new(snapshots);
     let mut ledger = Ledger::default();
@@ -1098,7 +1239,7 @@ async fn one_run(seed: u64, snapshots: bool) {
     let work = devices[0].create_list("Work").await.unwrap();
     note(&mut devices[0], &mut ledger).await;
     for (s, has) in devices.iter_mut().zip(&mut has) {
-        comes_back(s, has, &cloud, &mut dice).await;
+        comes_back(s, has, &cloud, &mut dice, false).await;
     }
     let mut backup = cloud.backup();
     let (mut disasters, mut keys) = (0, 0);
@@ -1107,7 +1248,7 @@ async fn one_run(seed: u64, snapshots: bool) {
             let mut n = open().await;
             at(&mut n, step as i64 * 10);
             let mut on = Uuid::nil();
-            comes_back(&mut n, &mut on, &cloud, &mut dice).await;
+            comes_back(&mut n, &mut on, &cloud, &mut dice, doubts).await;
             note(&mut n, &mut ledger).await;
             // An emptied account has no list until somebody comes back.
             if n.index().lists.len() == 1 {
@@ -1125,76 +1266,97 @@ async fn one_run(seed: u64, snapshots: bool) {
             }
             10..13 => {
                 note_drops(s, &cloud, &mut drops).await;
-                comes_back(s, &mut has[n], &cloud, &mut dice).await;
+                comes_back(s, &mut has[n], &cloud, &mut dice, doubts).await;
                 // It may end a series of repeats.
                 note(s, &mut ledger).await;
             }
-            13 if !is_own(s, &cloud).await => {}
+            13 if !is_own(s, has[n], &cloud).await => {}
             13 => {
-                has[n] = cloud.backup().account;
-                s.syncs_with(Some(has[n]));
+                let now = cloud.backup().account;
+                s.syncs_with(Some(now));
                 // Stopped, before the server got it or before the answer.
                 note_drops(s, &cloud, &mut drops).await;
                 cloud.dies_after(Some(0));
                 cloud.0.borrow_mut().loses_answer = dice.roll(2) == 0;
-                let _ = s.sync_own_with(&mut cloud.server(), false).await;
+                if s.sync_own_with(&mut cloud.server(), false).await.is_ok() {
+                    has[n] = now;
+                }
                 cloud.dies_after(None);
                 cloud.0.borrow_mut().loses_answer = false;
                 note(s, &mut ledger).await;
             }
             14 if dice.roll(2) == 0 => backup = cloud.backup(),
-            15 if step > 15 && disasters < 3 && dice.roll(3) == 0 => {
+            15 if run != Run::Doubts && step > 15 && disasters < 3 && dice.roll(3) == 0 => {
                 disasters += 1;
                 match dice.roll(2) {
                     0 => cloud.empty(),
                     _ => cloud.restore(backup.clone()),
                 }
             }
-            15 if keys < 4 && dice.roll(2) == 0 && is_own(s, &cloud).await => {
+            15 if keys < 4 && dice.roll(2) == 0 && is_own(s, has[n], &cloud).await => {
                 keys += 1;
                 note_drops(s, &cloud, &mut drops).await;
-                comes_back(s, &mut has[n], &cloud, &mut dice).await;
+                // Without that it isn't replaced.
+                comes_back(s, &mut has[n], &cloud, &mut dice, false).await;
                 note(s, &mut ledger).await;
-                // From a copy of what the server has.
-                let mut copy = open().await;
-                copy.syncs_with(Some(has[n]));
-                sync(&mut copy, &cloud).await;
-                new_key(&mut copy, has[n], &cloud, dice.id()).await;
-                comes_back(s, &mut has[n], &cloud, &mut dice).await;
+                new_key(&cloud, dice.id()).await;
+                comes_back(s, &mut has[n], &cloud, &mut dice, false).await;
             }
             _ => {}
         }
     }
     // One more, so that every run has one, and everybody comes back.
     match dice.roll(2) {
+        _ if run == Run::Doubts => new_key(&cloud, dice.id()).await,
         0 => cloud.empty(),
         _ => cloud.restore(backup),
     }
-    for _ in 0..4 {
+    // Until nobody has anything to send or to get, which mustn't take long: a
+    // device may end a series of repeats and send that the next time.
+    let mut settled = false;
+    for round in 0..8 {
         let mut order: Vec<usize> = (0..devices.len()).collect();
         while !order.is_empty() {
             let n = order.swap_remove(dice.roll(order.len()));
             // Later than all that it may get: a sync can end a series of repeats.
             at(&mut devices[n], 800);
             note_drops(&mut devices[n], &cloud, &mut drops).await;
-            comes_back(&mut devices[n], &mut has[n], &cloud, &mut dice).await;
+            let doubts = doubts && round == 0;
+            comes_back(&mut devices[n], &mut has[n], &cloud, &mut dice, doubts).await;
             note(&mut devices[n], &mut ledger).await;
         }
+        let latest = cloud.backup().versions.last().map(|v| v.0);
+        settled = true;
+        for s in &mut devices {
+            let (unsynced, base) = s.unsynced_and_base().await.unwrap();
+            settled &= unsynced.is_empty() && Some(base) == latest;
+        }
+        if settled {
+            break;
+        }
     }
+    assert!(settled, "seed {seed}, {run:?}: they go on and on");
     let mut fresh = open().await;
     sync(&mut fresh, &cloud).await;
     let want = records(&mut fresh).await;
     for (n, s) in devices.iter_mut().enumerate() {
-        assert_eq!(records(s).await, want, "seed {seed}: device {n} differs");
+        assert_eq!(
+            records(s).await,
+            want,
+            "seed {seed}, {run:?}: device {n} differs"
+        );
     }
     for ((uuid, property), (_, last)) in &ledger {
         let Some(got) = want.get(uuid) else {
-            panic!("seed {seed}, snapshots {snapshots}: {uuid} is lost");
+            panic!("seed {seed}, snapshots {snapshots}, {run:?}: {uuid} is lost");
         };
+        if run == Run::Both {
+            continue;
+        }
         let got = got.get(property);
         if got != last.as_ref() && !drops.contains(&(*uuid, property.clone())) {
             panic!(
-                "seed {seed}, snapshots {snapshots}: {property} of {uuid}: {got:?}, not {last:?}"
+                "seed {seed}, snapshots {snapshots}, {run:?}: {property} of {uuid}: {got:?}, not {last:?}"
             );
         }
     }
@@ -1208,8 +1370,10 @@ async fn one_run(seed: u64, snapshots: bool) {
 async fn nothing_is_lost_at_random() {
     let from = |name: &str, or: u64| std::env::var(name).map_or(or, |s| s.parse().unwrap());
     let first = from("VELVET_RESTORE_FROM", 1);
-    for seed in first..first + from("VELVET_RESTORE_SEEDS", 300) {
-        one_run(seed, false).await;
-        one_run(seed, true).await;
+    for seed in first..first + from("VELVET_RESTORE_SEEDS", 100) {
+        for run in [Run::Disasters, Run::Doubts, Run::Both] {
+            one_run(seed, false, run).await;
+            one_run(seed, true, run).await;
+        }
     }
 }

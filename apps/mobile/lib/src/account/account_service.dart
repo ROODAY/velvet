@@ -40,11 +40,11 @@ const signedOutText = 'Signed out. Sign in again to keep syncing.';
 const busyText =
     "Something else is changing this device's sync. Try again in a moment.";
 
-/// The words of a key replacement refused because the key was already
-/// replaced on another device.
+/// The words when this device's key isn't the account's: another device
+/// replaced it, or put back an older one after a restored server.
 const replacedElsewhereText =
-    "This account's encryption key was replaced on another device: enter the "
-    'new one.';
+    'This account now uses a different encryption key. A signed-in device '
+    'shows it.';
 
 /// The device's account, without a secret (the web's `AccountState`).
 @immutable

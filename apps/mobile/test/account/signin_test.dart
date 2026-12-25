@@ -544,10 +544,14 @@ void main() {
         secrets: {'encryptionKey': key},
         data: KeyFoundDto.noData,
       );
-      f.engine.syncResult = const SyncResultDto(changed: false, putBack: 2);
+      f.engine.syncResult = const SyncResultDto(
+        changed: false,
+        putBack: 2,
+        leftOut: 1,
+      );
       expect(
         await f.signIn.login(server, email, 'pw'),
-        const DoneStep(0, 0, 2),
+        const DoneStep(0, 1, 2),
       );
       expect(f.log, isNot(contains('upload')));
     });
@@ -844,7 +848,9 @@ void main() {
       final step = f.signIn.key(key);
       await until(() => f.log.any((l) => l.startsWith('join ')));
       await f.signIn.cancel();
-      finish.complete(const SyncResultDto(changed: false, putBack: 0));
+      finish.complete(
+        const SyncResultDto(changed: false, putBack: 0, leftOut: 0),
+      );
       await expectLater(step, failsWith('the sign-in was cancelled'));
       expect(f.stored, isEmpty);
       expect(f.logouts, 1);

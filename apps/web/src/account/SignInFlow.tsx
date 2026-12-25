@@ -32,7 +32,7 @@ import { StrengthMeter, longEnough } from "./StrengthMeter";
 import { errorText } from "../lib/errorText";
 
 export const SAVE_WORDS = "Save these in your password manager. Without them, nobody can recover your tasks.";
-const ROTATED = "This account's encryption key was replaced on another device: enter the new one.";
+const ROTATED = "This account now uses a different encryption key. A signed-in device shows it.";
 
 /** How long a step runs (ms) before it says that it is still at work: a first download with many tasks takes a while. */
 const PATIENCE = 4000;

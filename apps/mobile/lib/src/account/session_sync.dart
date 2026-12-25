@@ -387,6 +387,7 @@ Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
     SyncStatus.idle,
     synced: true,
     changed: result.changed,
+    leftOut: result.leftOut,
     putBack: result.putBack,
     keySettled: run.settled,
   );
@@ -450,7 +451,7 @@ Future<Attempt> _rejectedWhy(SessionDeps deps, SignedSession x) async {
     // The key was replaced on another device: sign in again with the new one.
     // Or the server was restored to before it was.
     try {
-      if (await deps.engine.knowsAccount(me.clientId)) {
+      if (await deps.engine.knowsAccount(me.clientId, x.account.clientId)) {
         deps.settings.serverRestored = true;
       }
     } on VelvetException {

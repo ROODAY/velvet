@@ -372,7 +372,11 @@ void main() {
     var n = 0;
     r.sync.synced.listen((_) => n++);
     await r.sync.syncNow();
-    r.engine.syncResult = const SyncResultDto(changed: true, putBack: 0);
+    r.engine.syncResult = const SyncResultDto(
+      changed: true,
+      putBack: 0,
+      leftOut: 0,
+    );
     await r.sync.syncNow();
     await Future<void>.delayed(Duration.zero);
     expect(n, 1);
@@ -513,7 +517,11 @@ void moveTests() {
 
   test('what this device put back is told once', () async {
     final r = await rig(DeviceMode.synced);
-    r.engine.syncResult = const SyncResultDto(changed: false, putBack: 2);
+    r.engine.syncResult = const SyncResultDto(
+      changed: false,
+      putBack: 2,
+      leftOut: 0,
+    );
     var told = 0;
     r.sync.addListener(() => told = r.sync.takePutBack());
     await r.sync.syncNow();
@@ -562,7 +570,11 @@ void hangGuardTests() {
     final r = await rig(DeviceMode.synced);
     final gate = Completer<void>();
     r.engine.gate = gate;
-    r.engine.syncResult = const SyncResultDto(changed: true, putBack: 0);
+    r.engine.syncResult = const SyncResultDto(
+      changed: true,
+      putBack: 0,
+      leftOut: 0,
+    );
     var emitted = 0;
     r.sync.synced.listen((_) => emitted++);
     fakeAsync((fa) {

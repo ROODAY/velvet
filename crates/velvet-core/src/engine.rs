@@ -125,24 +125,6 @@ pub fn is_choose_join(e: &VelvetError) -> bool {
     matches!(e, VelvetError::InvalidInput(m) if m == CHOOSE_JOIN)
 }
 
-/// What [`Engine::rejoin`] did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RejoinOutcome {
-    /// The tasks shown on this device changed.
-    pub changed: bool,
-    /// Records (tasks, lists, My Tasks) that got at least one of this
-    /// device's edits: "N changes from this device were added after the key
-    /// change."
-    ///
-    /// Counted against the server as it is now: a retry after a rejoin that
-    /// failed only after its push (the edits already reached the server)
-    /// finds them there and may report fewer, down to 0.
-    pub applied: usize,
-    /// Records with an edit of this device that wasn't added, so it is lost:
-    /// the account's version is newer, or it no longer has the record.
-    pub left_out: usize,
-}
-
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     pub tz: Tz,
@@ -202,15 +184,10 @@ enum Msg {
         fail: Option<&'static str>,
         reply: oneshot::Sender<Result<SyncOutcome>>,
     },
-    /// [`Engine::rejoin`].
-    Rejoin {
-        cfg: SyncConfig,
-        reply: oneshot::Sender<Result<RejoinOutcome>>,
-    },
     /// [`Engine::knows_account`].
-    Knows(Uuid, oneshot::Sender<Result<bool>>),
-    /// [`Engine::upload_copy`].
-    UploadCopy(SyncConfig, Vec<Uuid>, oneshot::Sender<Result<()>>),
+    Knows(Uuid, Option<Uuid>, oneshot::Sender<Result<bool>>),
+    /// [`Engine::everything`].
+    Everything(oneshot::Sender<Result<taskchampion::Operations>>),
     /// [`Engine::finish_reading`].
     #[cfg(feature = "native")]
     FinishReading(std::time::Duration, oneshot::Sender<()>),
@@ -317,11 +294,11 @@ impl Engine {
         self.sync_as(cfg, true).await
     }
 
-    /// [`Store::upload_copy`], for a new key ([`crate::rotation`]).
-    pub(crate) async fn upload_copy(&self, cfg: SyncConfig, before: Vec<Uuid>) -> Result<()> {
+    /// [`Store::everything`], to put the account back ([`crate::rotation`]).
+    pub(crate) async fn everything(&self) -> Result<taskchampion::Operations> {
         let (tx, rx) = oneshot::channel();
         self.tx
-            .unbounded_send(Msg::UploadCopy(cfg, before, tx))
+            .unbounded_send(Msg::Everything(tx))
             .map_err(|_| stopped())?;
         rx.await.map_err(|_| stopped())?
     }
@@ -329,11 +306,12 @@ impl Engine {
     /// Whether this device's tasks are `client_id`'s, now or before the
     /// account's key was replaced. A server that has the account under an
     /// earlier one was restored from a backup: see
-    /// [`crate::rotation::put_back`].
-    pub async fn knows_account(&self, client_id: Uuid) -> Result<bool> {
+    /// [`crate::rotation::put_back`]. `last`: the client id of the account the
+    /// replica last synced with, if any.
+    pub async fn knows_account(&self, client_id: Uuid, last: Option<Uuid>) -> Result<bool> {
         let (tx, rx) = oneshot::channel();
         self.tx
-            .unbounded_send(Msg::Knows(client_id, tx))
+            .unbounded_send(Msg::Knows(client_id, last, tx))
             .map_err(|_| stopped())?;
         rx.await.map_err(|_| stopped())?
     }
@@ -470,8 +448,17 @@ impl Engine {
     /// isn't this replica's ([`VelvetError::HistoryMismatch`]), the mode runs
     /// as it would for another account.
     ///
-    /// `JoinMode::Rejoin` is [`Engine::rejoin`] (whatever `last_client_id`
-    /// is), reported as `SyncOutcome { changed, sent: false }`.
+    /// `JoinMode::Rejoin` goes on with the same account after its history was
+    /// replaced (a new key, or a move to another server: `HistoryMismatch`):
+    /// [`Engine::sync_own`]. Neither side loses anything: what is missing there
+    /// and wasn't deleted is put back. Refused before anything changes: a server
+    /// with no data for the account (`InvalidInput` with
+    /// [`crate::join::NO_TASKS`]), and an account that holds none of the tasks
+    /// this device synced (`HistoryMismatch` with
+    /// [`crate::join::OTHER_TASKS`]), unless it is known to be the same. While an
+    /// upload is pending ([`Engine::pending_upload`]) it is refused with
+    /// [`VelvetError::UploadPending`]: the choices then are retrying the upload
+    /// or `JoinMode::KeepRemote`.
     pub async fn join(
         &self,
         cfg: SyncConfig,
@@ -479,6 +466,12 @@ impl Engine {
         mode: Option<JoinMode>,
     ) -> Result<SyncOutcome> {
         self.join_inner(cfg, last_client_id, mode, None).await
+    }
+
+    /// [`Engine::join`] with `JoinMode::Rejoin`. `put_back` counts the changes
+    /// of this device that were added.
+    pub async fn rejoin(&self, cfg: SyncConfig) -> Result<SyncOutcome> {
+        self.join(cfg, None, Some(JoinMode::Rejoin)).await
     }
 
     async fn join_inner(
@@ -513,27 +506,6 @@ impl Engine {
         self.join_inner(cfg, last, mode, Some(at)).await
     }
 
-    /// Goes on with the same account after its history was replaced (a key
-    /// rotation, or a move to another server: `HistoryMismatch`):
-    /// [`Engine::sync_own`] with a report. Neither side loses anything: what is
-    /// missing there and wasn't deleted is put back.
-    ///
-    /// Refused before anything changes: a server with no data for the account
-    /// (`InvalidInput` with [`crate::join::NO_TASKS`]), and an account that
-    /// holds none of the tasks this device synced (`HistoryMismatch` with
-    /// [`crate::join::OTHER_TASKS`]), unless it is known to be the same.
-    ///
-    /// While an upload is pending ([`Engine::pending_upload`]) it is refused
-    /// with [`VelvetError::UploadPending`]: the choices then are retrying the
-    /// upload or `JoinMode::KeepRemote`.
-    pub async fn rejoin(&self, cfg: SyncConfig) -> Result<RejoinOutcome> {
-        let (tx, rx) = oneshot::channel();
-        self.tx
-            .unbounded_send(Msg::Rejoin { cfg, reply: tx })
-            .map_err(|_| stopped())?;
-        rx.await.map_err(|_| stopped())?
-    }
-
     /// Engine over fresh in-memory storage (tests, previews).
     pub async fn open_in_memory(cfg: EngineConfig) -> Result<Engine> {
         Self::start(
@@ -543,23 +515,6 @@ impl Engine {
             |_| async { Ok(false) },
             PendingSlot::memory(),
             Journal::Memory,
-        )
-        .await
-    }
-
-    /// [`Engine::open_in_memory`] without the meta record a new store
-    /// creates, so it holds no operations: its first [`Engine::sync`] only
-    /// pulls (a read-only copy of an account, e.g. to upload it under a new
-    /// key with [`Engine::upload_to_server`]). Meant for that copy, not for
-    /// commands.
-    pub async fn open_in_memory_bare(cfg: EngineConfig) -> Result<Engine> {
-        Self::start_with(
-            cfg.tz,
-            || async { Ok(taskchampion::storage::inmemory::InMemoryStorage::new()) },
-            |_| async { Ok(false) },
-            PendingSlot::memory(),
-            Journal::Memory,
-            true,
         )
         .await
     }
@@ -647,35 +602,15 @@ impl Engine {
         W: Fn(WipeStep) -> WFut + MaybeSend + 'static,
         WFut: Future<Output = Result<bool>> + 'static,
     {
-        Self::start_with(tz, make, wipe, pending, journal, false).await
-    }
-
-    /// [`Engine::start`]; with `bare` the store is opened without a meta
-    /// record (see [`Engine::open_in_memory_bare`]).
-    async fn start_with<S, F, Fut, W, WFut>(
-        tz: Tz,
-        make: F,
-        wipe: W,
-        pending: PendingSlot,
-        journal: Journal,
-        bare: bool,
-    ) -> Result<Engine>
-    where
-        S: Storage + 'static,
-        F: Fn() -> Fut + MaybeSend + 'static,
-        Fut: Future<Output = Result<S>> + 'static,
-        W: Fn(WipeStep) -> WFut + MaybeSend + 'static,
-        WFut: Future<Output = Result<bool>> + 'static,
-    {
         let (tx, rx) = mpsc::unbounded();
         let (ready_tx, ready_rx) = oneshot::channel::<Result<Arc<Shared>>>();
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(run_owner(
-            make, wipe, pending, journal, tz, rx, ready_tx, bare,
+            make, wipe, pending, journal, tz, rx, ready_tx,
         ));
         #[cfg(not(target_arch = "wasm32"))]
         let thread =
-            spawn_thread(move || run_owner(make, wipe, pending, journal, tz, rx, ready_tx, bare))?;
+            spawn_thread(move || run_owner(make, wipe, pending, journal, tz, rx, ready_tx))?;
         let shared = ready_rx.await.map_err(|_| stopped())??;
         #[cfg(all(test, feature = "native"))]
         {
@@ -747,7 +682,6 @@ async fn run_owner<S, F, Fut, W, WFut>(
     tz: Tz,
     rx: mpsc::UnboundedReceiver<Msg>,
     ready_tx: oneshot::Sender<Result<Arc<Shared>>>,
-    bare: bool,
 ) where
     S: Storage,
     F: Fn() -> Fut,
@@ -756,7 +690,6 @@ async fn run_owner<S, F, Fut, W, WFut>(
     WFut: Future<Output = Result<bool>>,
 {
     let store = match make().await {
-        Ok(storage) if bare => Store::open_bare(storage, tz).await,
         Ok(storage) => Store::open_readable(storage, tz).await,
         Err(e) => Err(e),
     };
@@ -852,9 +785,6 @@ async fn owner_loop<S, F, Fut, W, WFut>(
             Msg::Join { reply, .. } if store.needs_update() => {
                 let _ = reply.send(Err(VelvetError::UpdateRequired));
             }
-            Msg::Rejoin { reply, .. } if store.needs_update() => {
-                let _ = reply.send(Err(VelvetError::UpdateRequired));
-            }
             Msg::AddAs(_, _, reply) if store.needs_update() => {
                 let _ = reply.send(Err(VelvetError::UpdateRequired));
             }
@@ -905,14 +835,12 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                 publish(&store, false);
                 let _ = reply.send(out);
             }
-            Msg::Knows(client_id, reply) => {
-                let _ = reply.send(store.knows(client_id).await);
+            Msg::Knows(client_id, last, reply) => {
+                let known = store.accounts(last).await;
+                let _ = reply.send(known.map(|ids| ids.contains(&client_id)));
             }
-            Msg::UploadCopy(_, _, reply) if store.needs_update() => {
-                let _ = reply.send(Err(VelvetError::UpdateRequired));
-            }
-            Msg::UploadCopy(cfg, before, reply) => {
-                let _ = reply.send(store.upload_copy(&cfg, before).await);
+            Msg::Everything(reply) => {
+                let _ = reply.send(store.everything().await);
             }
             #[cfg(feature = "native")]
             Msg::FinishReading(limit, reply) => {
@@ -959,13 +887,7 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                     Err(e) => (Some(store), Err(e)),
                     // Refused while an upload is pending (see `rejoin_store`).
                     Ok(_) if mode == Some(JoinMode::Rejoin) => {
-                        let out = rejoin_store(&mut store, &cfg, pending).await;
-                        let out = out.map(|o| SyncOutcome {
-                            changed: o.changed,
-                            sent: false,
-                            put_back: 0,
-                            left_out: 0,
-                        });
+                        let out = rejoin_store(&mut store, &cfg, last, pending).await;
                         (Some(store), out)
                     }
                     Ok(None) => join_store(store, &cfg, last, mode, fail, make, wipe, None).await,
@@ -988,11 +910,6 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                     }
                 }
                 store.release_connection();
-                publish(&store, false);
-                let _ = reply.send(out);
-            }
-            Msg::Rejoin { cfg, reply } => {
-                let out = rejoin_store(&mut store, &cfg, pending).await;
                 publish(&store, false);
                 let _ = reply.send(out);
             }
@@ -1030,7 +947,7 @@ async fn is_own<S: Storage>(
     last: Option<Uuid>,
     remote: &RemoteSummary,
 ) -> Result<bool> {
-    store.is_own(cfg.client_id, last, &remote.accounts).await
+    store.is_own(cfg.client_id, last, &remote.renewed).await
 }
 
 async fn check_join<S: Storage>(
@@ -1315,12 +1232,13 @@ fn marker_server(url: &str) -> String {
     crate::sync::server_of(&normalized(url))
 }
 
-/// [`Engine::rejoin`] (and `JoinMode::Rejoin`).
+/// A join with `JoinMode::Rejoin` (see [`Engine::join`]).
 async fn rejoin_store<S: Storage>(
     store: &mut Store<S>,
     cfg: &SyncConfig,
+    last: Option<Uuid>,
     pending: &PendingSlot,
-) -> Result<RejoinOutcome> {
+) -> Result<SyncOutcome> {
     use crate::sync::{ServerProbe, ServerUrl, probe};
     // The replica is the one `upload_store` rebuilt, for another server. The
     // choices are retrying the upload or keep-remote.
@@ -1332,7 +1250,7 @@ async fn rejoin_store<S: Storage>(
         return Err(VelvetError::InvalidInput(crate::join::NO_TASKS.into()));
     }
     let remote = store.probe_remote(cfg).await?;
-    if !is_own(store, cfg, None, &remote).await? {
+    if !is_own(store, cfg, last, &remote).await? {
         // The live tasks this device synced: if the account has none of them,
         // it holds other tasks.
         let ops = store.unsynced_operations().await?;
@@ -1354,12 +1272,7 @@ async fn rejoin_store<S: Storage>(
             return Err(VelvetError::HistoryMismatch(other.into()));
         }
     }
-    let out = store.sync_renewed(cfg).await?;
-    Ok(RejoinOutcome {
-        changed: out.changed,
-        applied: out.put_back,
-        left_out: out.left_out,
-    })
+    store.sync_own(cfg).await
 }
 
 /// An [`Engine::upload_to_server`] that hasn't finished.
@@ -1532,7 +1445,7 @@ where
         return (Some(store), Err(e));
     }
     // Its other devices may come with the same tasks.
-    let body = match store.everything(None).await {
+    let body = match store.everything().await {
         Ok(all) => Body::Upload(all),
         Err(e) => return (Some(store), Err(e)),
     };
@@ -2743,39 +2656,6 @@ mod tests {
 
     #[cfg(feature = "native")]
     #[tokio::test]
-    async fn a_bare_engine_only_pulls_and_uploads_what_it_pulled() {
-        use crate::test_support::Account;
-        let Some(srv) = crate::test_support::spawn_velvet_server() else {
-            return;
-        };
-        let acct = Account::new(&srv).await;
-        let a = Engine::open_in_memory(cfg()).await.unwrap();
-        a.exec(Command::AddTask(new_task("kept"))).await.unwrap();
-        a.exec(Command::CreateList {
-            name: "Work".into(),
-        })
-        .await
-        .unwrap();
-        a.sync(acct.config(false)).await.unwrap();
-        let copy = Engine::open_in_memory_bare(cfg()).await.unwrap();
-        assert_eq!(copy.local_operations_for_test().await, 0);
-        let pulled = copy.sync(acct.config(true)).await.unwrap();
-        assert!(!pulled.sent, "a bare engine's sync only pulls");
-        assert_eq!(copy.local_operations_for_test().await, 0);
-        assert_eq!(copy.snapshot().tasks, a.snapshot().tasks);
-        assert_eq!(copy.snapshot().lists, a.snapshot().lists);
-        assert_eq!(copy.snapshot().meta, a.snapshot().meta);
-        // Uploaded elsewhere, the copy carries the same tasks and lists.
-        let other = Account::new(&srv).await;
-        copy.upload_to_server(other.config(false)).await.unwrap();
-        let b = Engine::open_in_memory(cfg()).await.unwrap();
-        b.join(other.config(false), None, None).await.unwrap();
-        assert_eq!(b.snapshot().tasks, a.snapshot().tasks);
-        assert_eq!(b.snapshot().lists, a.snapshot().lists);
-    }
-
-    #[cfg(feature = "native")]
-    #[tokio::test]
     async fn wipe_keep_data_rebuilds_unsynced() {
         use crate::test_support::Account;
         let Some(srv) = crate::test_support::spawn_velvet_server() else {
@@ -3621,7 +3501,7 @@ mod tests {
         let e = eb.sync_own(old).await.unwrap_err();
         assert_eq!(e.kind(), "sync_rejected", "{e:?}");
         let out = eb.rejoin(b2.config(false)).await.unwrap();
-        assert_eq!(out.applied, 1);
+        assert_eq!(out.put_back, 1);
         assert_eq!(title(&eb, shared), "from B");
         assert_eq!(title(&eb, other), "other");
         assert_eq!(eb.local_operations_for_test().await, 0);
@@ -3635,10 +3515,6 @@ mod tests {
         eb.sync(b2.config(false)).await.unwrap();
         ea.sync(rotated.config(false)).await.unwrap();
         assert_eq!(title(&ea, other), "later");
-        // Asked to rejoin when it need not, it counts its change all the same.
-        retitle(&eb, other, "latest").await;
-        let out = eb.rejoin(b2.config(false)).await.unwrap();
-        assert_eq!((out.applied, out.left_out), (1, 0));
     }
 
     /// Rejoin combines with the same tasks only: an account holding none of
@@ -3732,7 +3608,7 @@ mod tests {
             .join(b2.config(false), Some(a.client_id), Some(JoinMode::Rejoin))
             .await
             .unwrap();
-        assert!(!out.sent);
+        assert!(out.sent);
         assert_eq!(title(&eb, by_b), "from B");
         assert_eq!(title(&eb, by_a), "from A");
         let expect = BTreeSet::from([by_a.0, by_b.0]);
@@ -4037,7 +3913,8 @@ mod tests {
             client_id: me.client_id,
             ..signed
         };
-        if me.client_id != has.client_id && e.knows_account(me.client_id).await? {
+        let last = Some(has.client_id);
+        if me.client_id != has.client_id && e.knows_account(me.client_id, last).await? {
             let (api, cfg) = (api(&now), now.config(false));
             let done = crate::rotation::put_back(
                 e,
@@ -4082,13 +3959,18 @@ mod tests {
                 return;
             };
             // Never had the newer key, so it can't tell, and nothing happens.
-            assert!(!b.knows_account(new.client_id).await.unwrap());
+            assert!(!b.knows_account(new.client_id, None).await.unwrap());
             for e in [&a, &c] {
-                assert!(e.knows_account(old.client_id).await.unwrap());
+                assert!(e.knows_account(old.client_id, None).await.unwrap());
             }
             let (first, then) = if c_first { (&c, &a) } else { (&a, &c) };
             let now = signs_in(first, &new).await.unwrap();
             assert!(![old.client_id, new.client_id].contains(&now.client_id));
+            // It knows both, whichever a backup has.
+            for id in [old.client_id, new.client_id] {
+                let last = Some(now.client_id);
+                assert!(first.knows_account(id, last).await.unwrap());
+            }
             // The next one finds it done.
             assert_eq!(signs_in(then, &new).await.unwrap().client_id, now.client_id);
             // Signed out by it, and has to enter the current key.
@@ -4096,7 +3978,7 @@ mod tests {
             assert_eq!(e, VelvetError::SignedOut);
             let with_new = now.device().await.config(false);
             match b_rejoins {
-                true => assert!(b.rejoin(with_new.clone()).await.unwrap().applied > 0),
+                true => assert!(b.rejoin(with_new.clone()).await.unwrap().put_back > 0),
                 false => {
                     let last = Some(old.client_id);
                     assert!(!b.check_join(with_new.clone(), last).await.unwrap().ask);
@@ -4153,34 +4035,28 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn new_keys_after_a_restore() {
-        for more in [1, 2] {
-            let Some(RestoredKey {
-                _srv,
-                old,
-                new,
-                a,
-                b,
-                c,
-            }) = restored_key().await
-            else {
-                return;
-            };
-            let mut now = signs_in(&a, &new).await.unwrap();
-            for _ in 0..more {
-                now = replace_key(&a, &now).await;
-            }
-            let with_new = now.device().await.config(false);
-            if more == 1 {
-                b.rejoin(with_new.clone()).await.unwrap();
-            } else {
-                let last = Some(old.client_id);
-                b.join(with_new.clone(), last, None).await.unwrap();
-            }
-            c.rejoin(with_new.clone()).await.unwrap();
-            for e in [&a, &b, &c] {
-                e.sync_own(with_new.clone()).await.unwrap();
-                assert_eq!(live_titles(e), ["T2 by b", "T3", "from b", "from c"]);
-            }
+        let Some(RestoredKey {
+            _srv,
+            old,
+            new,
+            a,
+            b,
+            c,
+        }) = restored_key().await
+        else {
+            return;
+        };
+        let mut now = signs_in(&a, &new).await.unwrap();
+        for _ in 0..2 {
+            now = replace_key(&a, &now).await;
+        }
+        let with_new = now.device().await.config(false);
+        let last = Some(old.client_id);
+        b.join(with_new.clone(), last, None).await.unwrap();
+        c.rejoin(with_new.clone()).await.unwrap();
+        for e in [&a, &b, &c] {
+            e.sync_own(with_new.clone()).await.unwrap();
+            assert_eq!(live_titles(e), ["T2 by b", "T3", "from b", "from c"]);
         }
     }
 
@@ -4216,7 +4092,7 @@ mod tests {
         let n = Engine::open_in_memory(cfg()).await.unwrap();
         n.join(with_new.clone(), None, None).await.unwrap();
         let out = b.rejoin(with_new.clone()).await.unwrap();
-        assert_eq!((out.applied, out.left_out), (2, 0));
+        assert_eq!((out.put_back, out.left_out), (2, 0));
         for e in [&a, &n, &b] {
             e.sync_own(with_new.clone()).await.unwrap();
             assert_eq!(live_titles(e), ["edited by b", "from b"]);
@@ -4311,12 +4187,13 @@ mod tests {
             )
         };
         let begun = begun.unwrap();
-        a.upload_copy(up(begun), vec![new.client_id]).await.unwrap();
+        let before = &[new.client_id];
+        let upload = async || crate::rotation::upload_own(&a, before, &up(begun)).await;
+        upload().await.unwrap();
         // The other one begins before this one commits.
         let theirs = api(&at_c).rotate_begin(&at_c.session, &old.password).await;
         theirs.unwrap();
-        let e = a.upload_copy(up(begun), vec![new.client_id]).await;
-        assert_eq!(e.unwrap_err().kind(), "sync_rejected");
+        assert_eq!(upload().await.unwrap_err().kind(), "sync_rejected");
         let pending = crate::rotation::PendingKey {
             client_id: begun,
             old_client_id: old.client_id,
@@ -4338,35 +4215,139 @@ mod tests {
         assert_eq!(live_titles(&a), ["T2 by a", "T3", "from c"]);
     }
 
-    /// Truly at once: the one that fails doesn't take the other one down.
+    /// A key is only replaced with all that is known about the account: when a
+    /// part of its history can't be read, the old key stays in use.
     #[cfg(feature = "native")]
     #[tokio::test]
-    async fn two_devices_sign_in_at_the_same_moment() {
-        for _ in 0..3 {
-            let Some(RestoredKey {
-                _srv, new, a, c, ..
-            }) = restored_key().await
-            else {
+    async fn a_new_key_needs_the_whole_history() {
+        use crate::test_support::{Fault, fault_proxy};
+        let Some(srv) = crate::test_support::spawn_velvet_server() else {
+            return;
+        };
+        let k = Account::new(&srv).await;
+        let a = Engine::open_in_memory(cfg()).await.unwrap();
+        // Enough for a snapshot, so that the tasks can be had without it.
+        for n in 0..27 {
+            add(&a, &format!("T{n}")).await;
+            a.sync(k.config(false)).await.unwrap();
+        }
+        let proxy = fault_proxy(&srv.url);
+        let through = Account {
+            server: crate::sync::ServerUrl::parse(&proxy.url).unwrap(),
+            ..k.clone()
+        };
+        proxy.fail("get-child-version/00000000-", Fault::Refuse);
+        let old = through.config(false);
+        let e = crate::rotation::prepare(&a, &api(&through), &k.session, &k.password, &old)
+            .await
+            .unwrap_err();
+        assert_eq!(e.stage, crate::rotation::PrepareStage::Read);
+        assert!(!e.stage.begun(), "nobody else was held up");
+        add(&a, "after").await;
+        a.sync(k.config(false)).await.unwrap();
+        proxy.heal();
+        // What another device sends until the server refuses it is in it too.
+        let b = Engine::open_in_memory(cfg()).await.unwrap();
+        b.sync(k.config(false)).await.unwrap();
+        add(&b, "just before").await;
+        let (reached, is_reached) = oneshot::channel();
+        let (go, goes) = std::sync::mpsc::channel();
+        proxy.before("rotate/begin", move || {
+            reached.send(()).unwrap();
+            goes.recv().unwrap();
+        });
+        futures::join!(replace_key(&a, &through), async {
+            is_reached.await.unwrap();
+            b.sync(k.config(false)).await.unwrap();
+            go.send(()).unwrap();
+        });
+        assert_eq!(live_titles(&a).len(), 29);
+    }
+
+    /// Requests that fail while the key is replaced cost nothing: a change
+    /// that another device made offline still counts as later than the one
+    /// before it, though the task was changed otherwise since.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn failed_requests_during_a_new_key_cost_nothing() {
+        let Some(srv) = crate::test_support::spawn_velvet_server() else {
+            return;
+        };
+        let k = Account::new(&srv).await;
+        let a = Engine::open_in_memory(cfg()).await.unwrap();
+        let b = Engine::open_in_memory(cfg()).await.unwrap();
+        let id = add(&a, "before").await;
+        a.sync(k.config(false)).await.unwrap();
+        b.sync(k.config(false)).await.unwrap();
+        tick().await;
+        retitle(&b, id, "by b").await;
+        tick().await;
+        let star = crate::TaskPatch {
+            starred: Some(true),
+            ..Default::default()
+        };
+        let star = Command::UpdateTask { id, patch: star };
+        a.exec(star).await.unwrap();
+        for n in 0..27 {
+            add(&a, &format!("T{n}")).await;
+            a.sync(k.config(false)).await.unwrap();
+        }
+        let proxy = crate::test_support::fault_proxy(&srv.url);
+        let through = Account {
+            server: crate::sync::ServerUrl::parse(&proxy.url).unwrap(),
+            ..k.clone()
+        };
+        for _ in 0..2 {
+            proxy.refuse_once("get-child-version/00000000-");
+        }
+        let now = replace_key(&a, &through).await;
+        assert!(proxy.refused());
+        let with_new = now.device().await.config(false);
+        let last = Some(k.client_id);
+        b.join(with_new.clone(), last, None).await.unwrap();
+        a.sync_own(with_new).await.unwrap();
+        assert_eq!(
+            (title(&a, id), title(&b, id)),
+            ("by b".into(), "by b".into())
+        );
+    }
+
+    /// Two accounts that share tasks, by a merge or an upload, are still two:
+    /// a new key of one doesn't make the other's devices take it for theirs.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn a_merge_doesnt_make_two_accounts_one() {
+        for merge in [true, false] {
+            let Some(srv) = crate::test_support::spawn_velvet_server() else {
                 return;
             };
-            let (at_a, at_c) = futures::join!(signs_in(&a, &new), signs_in(&c, &new));
-            assert!(
-                at_a.is_ok() || at_c.is_ok(),
-                "{:?} {:?}",
-                at_a.err(),
-                at_c.err()
-            );
-            // The other one signs in again.
-            let now = match (at_a, at_c) {
-                (Ok(now), Ok(_)) => now,
-                (Ok(_), Err(_)) => signs_in(&c, &new).await.unwrap(),
-                (Err(_), _) => signs_in(&a, &new).await.unwrap(),
-            };
-            for e in [&a, &c, &a] {
-                e.sync_own(now.config(false)).await.unwrap();
+            let (x, y) = (Account::new(&srv).await, Account::new(&srv).await);
+            let open = || Engine::open_in_memory(cfg());
+            let (of_x, (_dir, moves)) = (open().await.unwrap(), device(true).await);
+            add(&of_x, "x").await;
+            of_x.sync(x.config(false)).await.unwrap();
+            let x = replace_key(&of_x, &x).await;
+            moves.join(x.config(false), None, None).await.unwrap();
+            if merge {
+                let of_y = open().await.unwrap();
+                add(&of_y, "y").await;
+                of_y.sync(y.config(false)).await.unwrap();
+                let (last, mode) = (Some(x.client_id), Some(JoinMode::Merge));
+                moves.join(y.config(false), last, mode).await.unwrap();
+            } else {
+                moves.upload_to_server(y.config(false)).await.unwrap();
             }
-            assert_eq!(live_titles(&a), live_titles(&c));
-            assert_eq!(live_titles(&a), ["T2 by a", "T3", "from c"]);
+            let y = replace_key(&moves, &y).await;
+            let before = live_titles(&of_x);
+            let last = Some(x.client_id);
+            add(&of_x, "x, later").await;
+            let check = of_x.check_join(y.config(false), last).await.unwrap();
+            assert!(check.ask && !check.same_account, "merge: {merge}");
+            let e = of_x.join(y.config(false), last, None).await;
+            assert!(is_choose_join(&e.unwrap_err()));
+            assert_eq!(live_titles(&of_x).len(), before.len() + 1);
+            // Nor the other way round.
+            assert!(!moves.knows_account(x.client_id, None).await.unwrap());
         }
     }
 
@@ -4389,10 +4370,10 @@ mod tests {
         thread.unwrap().join().unwrap();
         std::fs::remove_file(path.join(JOURNAL_FILE)).unwrap();
         let a = Engine::open_sqlite(path.clone(), cfg()).await.unwrap();
-        assert!(!a.knows_account(k.client_id).await.unwrap());
+        assert!(!a.knows_account(k.client_id, None).await.unwrap());
         a.sync(k.config(false)).await.unwrap();
         a.finish_reading(Duration::from_secs(10)).await;
-        assert!(a.knows_account(k.client_id).await.unwrap());
+        assert!(a.knows_account(k.client_id, None).await.unwrap());
         let read = std::fs::read_to_string(path.join(JOURNAL_FILE)).unwrap();
         assert!(read.contains(&uuid::Uuid::nil().to_string()), "{read}");
     }
