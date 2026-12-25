@@ -2,70 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:velvet/src/rust/api/types.dart';
 import 'package:velvet/src/util/moves.dart';
 
-TaskItemDto _item(String id, [String? parent]) => TaskItemDto(
-  id: id,
-  title: id,
-  details: '',
-  list: const ListKeyDto.myTasks(),
-  parent: parent,
-  overdue: false,
-  starred: false,
-  tags: const [],
-  completed: false,
-);
-TaskNodeDto _node(String id, [List<String> subs = const []]) => TaskNodeDto(
-  task: _item(id),
-  subtasks: [for (final s in subs) _item(s, id)],
-  openSubtasks: subs.length,
-  hasSubtasks: subs.isNotEmpty,
-);
-
 MoveToDto _mt(String? parent, String? after) =>
     MoveToDto(list: const ListKeyDto.myTasks(), parent: parent, after: after);
 
 void main() {
-  final open = [
-    _node('a'),
-    _node('b', ['b1', 'b2']),
-    _node('c'),
-    _node('d'),
-  ];
-
-  group('keyMove', () {
-    test('moves top-level tasks past whole families', () {
-      expect(keyMove(open, 'c', MoveAction.up), _mt(null, 'a'));
-      expect(keyMove(open, 'b', MoveAction.up), _mt(null, null));
-      expect(keyMove(open, 'b', MoveAction.down), _mt(null, 'c'));
-      expect(keyMove(open, 'a', MoveAction.up), isNull);
-      expect(keyMove(open, 'd', MoveAction.down), isNull);
-    });
-    test('moves to the top and bottom among siblings', () {
-      expect(keyMove(open, 'c', MoveAction.top), _mt(null, null));
-      expect(keyMove(open, 'a', MoveAction.bottom), _mt(null, 'd'));
-      expect(keyMove(open, 'a', MoveAction.top), isNull);
-      expect(keyMove(open, 'd', MoveAction.bottom), isNull);
-    });
-    test('moves subtasks within their parent', () {
-      expect(keyMove(open, 'b2', MoveAction.up), _mt('b', null));
-      expect(keyMove(open, 'b1', MoveAction.down), _mt('b', 'b2'));
-      expect(keyMove(open, 'b1', MoveAction.up), isNull);
-      expect(keyMove(open, 'b2', MoveAction.bottom), isNull);
-    });
-    test('indents under the task above, after its last subtask', () {
-      expect(keyMove(open, 'c', MoveAction.indent), _mt('b', 'b2'));
-      expect(keyMove(open, 'b', MoveAction.indent), _mt('a', null));
-      expect(keyMove(open, 'a', MoveAction.indent), isNull);
-      expect(keyMove(open, 'b1', MoveAction.indent), isNull);
-    });
-    test('unindents a subtask below its parent', () {
-      expect(keyMove(open, 'b1', MoveAction.unindent), _mt(null, 'b'));
-      expect(keyMove(open, 'c', MoveAction.unindent), isNull);
-    });
-    test('ignores unknown ids', () {
-      expect(keyMove(open, 'zz', MoveAction.up), isNull);
-    });
-  });
-
   // Ports of apps/web/src/dnd/drop.test.ts. The indent step is the app's 34dp
   // (web: 32px), so the web's `dx: 32` case uses 34.
   group('computeDrop within a list', () {

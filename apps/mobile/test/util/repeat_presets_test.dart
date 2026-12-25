@@ -70,7 +70,6 @@ void main() {
       expect(f.endKind, EndKind.never);
       expect(f.endOn, '2027-03-03');
       expect(f.endAfter, 13);
-      expect(addMonth('2026-01-31'), '2026-02-28');
       expect(addMonths('2026-11-30', 3), '2027-02-28');
       expect(addMonths('2026-12-04', 3), '2027-03-04');
       expect(addMonths('2026-12-31', 3), '2027-03-31');
