@@ -3204,7 +3204,10 @@ mod tests {
         for (uuid, props) in [
             (
                 crate::keys::META_UUID,
-                [("status", "prio-meta"), ("prio.schema", "2")],
+                [
+                    ("status", crate::keys::STATUS_META),
+                    (crate::keys::SCHEMA_2, "2"),
+                ],
             ),
             (
                 uuid::Uuid::from_u128(1),
