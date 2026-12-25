@@ -112,7 +112,8 @@ cargo install --locked --path crates/velvet-cli
 
 The first `velvet` command moves your data folder `prio-cli` to `velvet-cli`
 by itself (it prints "Moved your data from ... to ..."), session and key
-included.
+included. Versions after 0.14.0 don't: they leave `prio-cli`, and the old
+Taskwarrior line below, as they are.
 
 **If you use Taskwarrior, do this before the first `velvet sync`:**
 

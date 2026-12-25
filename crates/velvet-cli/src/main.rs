@@ -492,25 +492,7 @@ fn data_dir(cli: &Cli) -> Result<PathBuf> {
         return Ok(d.clone());
     }
     let dirs = directories::BaseDirs::new().context("cannot determine the platform data dir")?;
-    let root = dirs.data_dir();
-    let (old, new) = (root.join("prio-cli"), root.join("velvet-cli"));
-    match files::migrate_from_prio(&old, &new)
-        .with_context(|| format!("moving {} to {}", old.display(), new.display()))?
-    {
-        files::MigrateOutcome::Moved => eprintln!(
-            "Moved your data from {} to {}.",
-            old.display(),
-            new.display()
-        ),
-        files::MigrateOutcome::BothExist => eprintln!(
-            "Found both {} and {}; using {}.",
-            old.display(),
-            new.display(),
-            new.display()
-        ),
-        files::MigrateOutcome::NothingToMove => {}
-    }
-    Ok(new)
+    Ok(dirs.data_dir().join("velvet-cli"))
 }
 
 fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
