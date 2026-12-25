@@ -12,8 +12,7 @@ import 'settings.dart';
 
 export '../account/session_sync.dart' show SyncStatus, KeySettled;
 
-/// The words for the two statuses, also the web's.
-const unknownAccountText = "This server doesn't have your account";
+/// The words for `history_mismatch`, also the web's.
 const historyMismatchText =
     "This server's tasks don't match this device's. Choose which to keep.";
 
