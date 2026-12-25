@@ -388,10 +388,20 @@ impl<S: Storage> Store<S> {
             .plan_lists(&index, &file, &mut ops, &mut report)
             .await?;
 
+        // A task deleted here stays deleted.
+        let deleted = |id: TaskId| {
+            let prev = index.task(id);
+            prev.is_some_and(|t| t.status == TaskStatus::Deleted)
+        };
         for p in &preps {
             let list = keys[p.list].clone();
             let parent = p.parent.map(|i| TaskId(preps[i].uuid));
+            let parent = parent.filter(|p| !deleted(*p));
             let id = TaskId(p.uuid);
+            if deleted(id) {
+                report.skipped += 1;
+                continue;
+            }
             let prev = index.task(id);
             let starred_at = (p.g.starred == Some(true)).then(|| {
                 p.starred_time
@@ -788,6 +798,39 @@ mod tests {
         );
         assert_eq!(*s.index(), before);
         assert_eq!(s.index().task(tid("t-notes")).unwrap().deadline, Some(dl));
+    }
+
+    #[tokio::test]
+    async fn a_deleted_task_stays_deleted_after_a_reimport() {
+        let mut s = mem_store(TZ).await;
+        s.import_google(TAKEOUT).await.unwrap();
+        let (deleted, done) = (tid("t-notes"), tid("t-star"));
+        s.delete_task(deleted).await.unwrap();
+        s.complete(done).await.unwrap();
+        let r = s.import_google(TAKEOUT).await.unwrap();
+        // One more is deleted in the file itself.
+        assert_eq!((r.tasks_created, r.tasks_updated, r.skipped), (0, 1, 2));
+        let status = |id| s.index().task(id).unwrap().status;
+        assert_eq!(status(deleted), TaskStatus::Deleted);
+        assert_eq!(status(done), TaskStatus::Open);
+    }
+
+    #[tokio::test]
+    async fn a_subtask_moved_out_of_a_deleted_task_is_kept_by_a_reimport() {
+        let mut s = mem_store(TZ).await;
+        s.import_google(API).await.unwrap();
+        let (parent, child) = (tid("p-parent"), tid("p-child-a"));
+        let out = MoveTo {
+            list: ListKey::MyTasks,
+            parent: None,
+            after: None,
+        };
+        s.move_task(child, out).await.unwrap();
+        s.delete_task(parent).await.unwrap();
+        s.import_google(API).await.unwrap();
+        assert_eq!(s.index().task(parent).unwrap().status, TaskStatus::Deleted);
+        let child = s.index().task(child).unwrap();
+        assert_eq!((child.status, child.parent), (TaskStatus::Open, None));
     }
 
     #[tokio::test]
