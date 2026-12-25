@@ -140,7 +140,7 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST pair`            | `pair`            | `201 {grant, expires_ms}`: a single-use pairing code. The code gives a full device session that never expires, even from an agent token that does: grant `pair` only to what you'd trust as a device. |
 | `POST pair/redeem`     | none              | `{grant, device_name}` → a device session, as `login` gives. `400 grant_invalid`, `400 name_invalid`. |
 | `POST rotate/begin`    | device + password | `{password}` → `{pending_client_id}`: starts a key rotation; the old id is write-blocked. |
-| `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions and tokens (Taskwarrior's too) are revoked and the old id's data purged. |
+| `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions and tokens (Taskwarrior's too) are revoked and the old id's data purged (by the hourly sweep if that fails or the server stops first). |
 | `POST rotate/abort`    | device + password | `{password}` → `204`: drops a pending rotation and what was uploaded for it. |
 | `POST delete`          | device + password | `{password}` → `204`: purges the account's sync data, then deletes the account. |
 

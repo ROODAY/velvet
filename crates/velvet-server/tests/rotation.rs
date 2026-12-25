@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{Endpoint, SEGMENT, TestServer, add_version, version_id};
+use common::{Endpoint, SEGMENT, TestServer, add_version, now_ms, version_id};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -225,6 +225,7 @@ async fn rotation_end_to_end() {
     // The old id's data is gone; the new one's is there.
     assert!(!has_versions(dir.path(), old).await);
     assert!(has_versions(dir.path(), pending).await);
+    assert!(s.db.pending_purges().await.unwrap().is_empty());
 
     // B is signed out, and its push registration is gone.
     assert_eq!(
@@ -735,6 +736,36 @@ async fn uploads_to_the_pending_id_push_nobody() {
 }
 
 // ---- the sweeper ----
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_between_a_commit_and_its_purge_is_finished_by_the_sweeper() {
+    let dir = TempDir::new().unwrap();
+    let old = Uuid::new_v4();
+    let pending = Uuid::new_v4();
+    {
+        let s = start_in(dir.path()).await;
+        let account = s.account(old).await;
+        let (session, token) = s.session(&account).await;
+        assert_eq!(sync(&s, &token, old, Uuid::nil()).await.0, 200);
+        s.db.begin_rotation(account.id, pending, session.id, now_ms())
+            .await
+            .unwrap();
+        assert_eq!(sync(&s, &token, pending, Uuid::nil()).await.0, 200);
+        // Before the commit, a sweep leaves both ids alone.
+        s.service.sweep().await;
+        assert!(has_versions(dir.path(), old).await);
+        assert!(has_versions(dir.path(), pending).await);
+        // `rotate/commit`'s database step; the server stops before the purge.
+        let moved = s.db.commit_rotation(account.id, session.id, now_ms()).await;
+        assert_eq!(moved.unwrap(), Some((old, pending)));
+    }
+
+    let s = start_in(dir.path()).await;
+    s.service.sweep().await;
+    assert!(!has_versions(dir.path(), old).await);
+    assert!(has_versions(dir.path(), pending).await);
+    assert!(s.db.pending_purges().await.unwrap().is_empty());
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_sweeper_purges_a_pending_rotation_of_an_account_it_removes() {

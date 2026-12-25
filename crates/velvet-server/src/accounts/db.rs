@@ -505,6 +505,17 @@ fn use_invite(conn: &Connection, hash: &str, now_ms: i64) -> Result<()> {
     Ok(())
 }
 
+/// Notes that `client`'s sync rows still have to be deleted
+/// ([`Db::add_pending_purge`]).
+fn insert_pending_purge(conn: &Connection, client: Uuid, reason: &str, now_ms: i64) -> Result<()> {
+    conn.execute(
+        "INSERT INTO pending_purges (client_id, reason, created_ms) VALUES (?1, ?2, ?3)
+         ON CONFLICT (client_id) DO NOTHING",
+        params![client.to_string(), reason, now_ms],
+    )?;
+    Ok(())
+}
+
 /// The database's file name before the rename to Velvet.
 const LEGACY_DB_FILE: &str = "prio-server.sqlite3";
 
@@ -1364,11 +1375,14 @@ impl Db {
     /// other session of the account is revoked (their push registrations and
     /// pairing grants with them). Returns `(old, new)` client ids, `None` if
     /// there is no such rotation or the rotating session was revoked
-    /// meanwhile (revokes don't take `sync_writes`). Purging the old id's rows is the caller's.
+    /// meanwhile (revokes don't take `sync_writes`). The old id goes into
+    /// `pending_purges` in the same transaction, so its purge can't be
+    /// forgotten: the caller purges it, then removes the note.
     pub async fn commit_rotation(
         &self,
         account_id: i64,
         session_id: i64,
+        now_ms: i64,
     ) -> Result<Option<(Uuid, Uuid)>> {
         self.run(move |conn| {
             let tx = conn.transaction()?;
@@ -1391,6 +1405,7 @@ impl Db {
                 params![account_id, new.to_string()],
             )?;
             tx.execute("DELETE FROM rotations WHERE account_id = ?1", [account_id])?;
+            insert_pending_purge(&tx, old, "rotation", now_ms)?;
             tx.execute(
                 "DELETE FROM sessions WHERE account_id = ?1 AND id != ?2",
                 params![account_id, session_id],
@@ -1409,7 +1424,7 @@ impl Db {
         .await
     }
 
-    // Purges that failed and are retried by the sweeper.
+    // Purges still to do, which the sweeper retries.
 
     /// Notes that `client`'s sync rows still have to be deleted (`reason`:
     /// `delete`, `rotation` or `unconfirmed`). Noting it twice keeps the
@@ -1420,15 +1435,8 @@ impl Db {
         reason: &'static str,
         now_ms: i64,
     ) -> Result<()> {
-        self.run(move |conn| {
-            conn.execute(
-                "INSERT INTO pending_purges (client_id, reason, created_ms) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (client_id) DO NOTHING",
-                params![client.to_string(), reason, now_ms],
-            )?;
-            Ok(())
-        })
-        .await
+        self.run(move |conn| insert_pending_purge(conn, client, reason, now_ms))
+            .await
     }
 
     /// The client ids whose purge is pending, oldest first.
@@ -2038,12 +2046,17 @@ mod tests {
             .unwrap();
 
         // Only the session that began it.
-        assert_eq!(db.commit_rotation(a.id, other.id).await.unwrap(), None);
-        assert_eq!(db.commit_rotation(b.id, b_session.id).await.unwrap(), None);
+        assert_eq!(db.commit_rotation(a.id, other.id, NOW).await.unwrap(), None);
         assert_eq!(
-            db.commit_rotation(a.id, rotating.id).await.unwrap(),
+            db.commit_rotation(b.id, b_session.id, NOW).await.unwrap(),
+            None
+        );
+        assert!(db.pending_purges().await.unwrap().is_empty());
+        assert_eq!(
+            db.commit_rotation(a.id, rotating.id, NOW).await.unwrap(),
             Some((client(1), client(10)))
         );
+        assert_eq!(db.pending_purges().await.unwrap(), [client(1)]);
         let after = db.account_by_id(a.id).await.unwrap().unwrap();
         assert_eq!((after.client_id, after.key_format), (client(10), 2));
         assert_eq!(db.rotation(a.id).await.unwrap(), None);
@@ -2055,7 +2068,10 @@ mod tests {
             client(2)
         );
         // Done once.
-        assert_eq!(db.commit_rotation(a.id, rotating.id).await.unwrap(), None);
+        assert_eq!(
+            db.commit_rotation(a.id, rotating.id, NOW).await.unwrap(),
+            None
+        );
     }
 
     #[tokio::test]
@@ -2069,7 +2085,10 @@ mod tests {
             .unwrap();
         db.revoke_sessions(a.id, Some(other.id)).await.unwrap();
         db.revoke_sessions(a.id, None).await.unwrap();
-        assert_eq!(db.commit_rotation(a.id, rotating.id).await.unwrap(), None);
+        assert_eq!(
+            db.commit_rotation(a.id, rotating.id, NOW).await.unwrap(),
+            None
+        );
         let after = db.account_by_id(a.id).await.unwrap().unwrap();
         assert_eq!(after.client_id, client(1));
         assert!(db.rotation(a.id).await.unwrap().is_some());
