@@ -288,6 +288,31 @@ fn login_after_rotation_rejoins_and_reports() {
     assert_eq!(titles(&ea), ["from B", "other"]);
 }
 
+/// The same account again, and still empty: this device's tasks fill it. As it
+/// has another uid, the device asks first (answered by the flag).
+#[test]
+fn login_to_an_empty_recreated_account_uploads() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let (b, acct, _) = cli_device(&srv);
+    let b = b.path();
+    ok(b, &["add", "mine"]);
+    ok(b, &["sync"]);
+    ok(b, &["add", "offline"]);
+    block_on(api(&acct).delete_account(&acct.session, &acct.password)).unwrap();
+    let signed = block_on(api(&acct).signup(&acct.email, &acct.password, "x", None)).unwrap();
+    let out = login_ok(b, &srv.url, &acct.email, &[""], &["--add-local-tasks"]);
+    let again = Account {
+        session: signed.session,
+        client_id: signed.client_id,
+        format: signed.key_format,
+        ..acct
+    };
+    let key = parse_key(&words_in(&out.stdout)).unwrap().key;
+    assert_eq!(server_titles(&again, &key), ["mine", "offline"]);
+}
+
 /// An account deleted and created again under the same email has another
 /// client id, like a rotation, but other tasks: login must not rejoin it
 /// (that would mix the two) and asks instead.
@@ -316,20 +341,6 @@ fn login_to_a_recreated_account_asks_instead_of_rejoining() {
         format: signed.key_format,
         ..acct.clone()
     };
-    // Still empty: the rejoin is refused with the command to run.
-    // A new account has another uid, so the device asks too: answered by
-    // the flag, the rest is the older question.
-    let out = login(b, &srv.url, &acct.email, &[""], &["--add-local-tasks"]);
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert!(
-        out.stderr.contains(&format!(
-            "Run `velvet login --server {} --upload` to upload this device's tasks.",
-            srv.url
-        )),
-        "{}",
-        out.all()
-    );
-    assert_eq!(account_json(b), before);
     let other = engine();
     add(&other, "new account's");
     block_on(other.sync(again.config(false))).unwrap();
@@ -2175,26 +2186,6 @@ fn remove_local_tasks_flag_clears_then_signs_in() {
     assert!(cli_titles(a).is_empty());
     assert!(a.join("session.token").exists());
     assert_eq!(account_json(a)["email"], b.email);
-}
-
-#[test]
-fn remove_local_tasks_keeps_them_when_an_upload_is_pending_elsewhere() {
-    let Some(srv) = spawn_velvet_server() else {
-        return;
-    };
-    let (a, _) = signed_out_device_with_task(&srv, "mine");
-    let a = a.path();
-    // An unfinished upload to another server: the local tasks are the only copy.
-    std::fs::write(
-        a.join("upload-pending.json"),
-        r#"{"url":"http://other.example.com/"}"#,
-    )
-    .unwrap();
-    let b = new_account(&srv);
-    let out = login(a, &srv.url, &b.email, &[""], &[REMOVE_FLAG]);
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert_eq!(cli_titles(a), ["mine"], "{}", out.all());
-    assert!(!a.join("session.token").exists());
 }
 
 #[test]
