@@ -224,13 +224,28 @@ docker compose up -d
 
 - **velvet-web and velvet-server:** pick the newest version from
   [Releases](https://github.com/porplehq/velvet/releases), and take a backup first.
-  Use the same version for both. From 0.7, read
+  Use the same version for both. From 0.13 or older, both images have
+  [new names](#upgrading-from-013). From 0.7, read
   [Upgrading from 0.7](#upgrading-from-07) first; from 0.6, read
   [Upgrading from 0.6](#upgrading-from-06) too, from 0.5,
   [Upgrading from 0.5](#upgrading-from-05), and from 0.4,
   [Upgrading from 0.4](#upgrading-from-04) as well.
 - **Caddy:** newer `caddy:2.x` releases are usually drop-in; check
   [Caddy's release notes](https://github.com/caddyserver/caddy/releases).
+
+## Upgrading from 0.13
+
+From 0.14.0 the images are published under new names. Change both in
+`docker-compose.yml`, then pull and start as above:
+
+| Until 0.13.1 | From 0.14.0 |
+|---|---|
+| `ghcr.io/rooday/velvet-web` | `ghcr.io/porplehq/velvet-web` |
+| `ghcr.io/rooday/velvet-server` | `ghcr.io/porplehq/velvet-sync` |
+
+Nothing else changes: your `.env`, your data volume, the health check and the
+`velvet-server` command inside the container stay the same. The old names keep
+their versions up to 0.13.1 and get no new ones.
 
 ## Upgrading from 0.7
 

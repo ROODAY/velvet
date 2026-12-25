@@ -8,8 +8,9 @@ is signed in. Never paste the key into a chat, an issue or a script.
 The GitHub repository is renamed from `ROODAY/prio` to `ROODAY/velvet` before
 the Velvet release tag is pushed. GitHub redirects the old address, so old
 links and `git clone` keep working, but CI publishes the images under the new
-names (`ghcr.io/rooday/velvet-server`, `ghcr.io/rooday/velvet-web`), and those
-only exist from that release on.
+names, and those only exist from that release on. The names below are for
+0.14.0 and newer; 0.8 to 0.13 are at `ghcr.io/rooday/velvet-web` and
+`ghcr.io/rooday/velvet-server`.
 
 Your compose stack means the `docker-compose.yml` and `.env` you run the
 server from. Run the commands below from its folder.
@@ -61,9 +62,9 @@ step 3. After that, these copies are the only way back to Prio 0.7.
 
    ```yaml
    web:
-     image: ghcr.io/rooday/velvet-web:<version>
+     image: ghcr.io/porplehq/velvet-web:<version>
    server:
-     image: ghcr.io/rooday/velvet-server:<version>
+     image: ghcr.io/porplehq/velvet-sync:<version>
    ```
 
 2. Change the command in the server's healthcheck to
