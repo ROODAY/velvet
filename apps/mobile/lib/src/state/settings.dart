@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../rust/api/types.dart' show NewTaskDto;
+import 'add_draft.dart';
+
 enum DeviceMode { welcome, local, synced }
 
 enum ThemeChoice { system, light, dark }
@@ -191,6 +194,21 @@ class AppSettings extends ChangeNotifier {
       _prefs.remove('lastList');
     } else {
       _prefs.setString('lastList', v);
+    }
+  }
+
+  /// What the add sheet held when the app was left, until the task is saved or
+  /// the sheet closed. Nothing shows it, so setting it tells no listener.
+  NewTaskDto? get addDraft {
+    final raw = _prefs.getString('addDraft');
+    return raw == null ? null : decodeDraft(raw);
+  }
+
+  set addDraft(NewTaskDto? v) {
+    if (v == null) {
+      _prefs.remove('addDraft');
+    } else {
+      _prefs.setString('addDraft', encodeDraft(v));
     }
   }
 

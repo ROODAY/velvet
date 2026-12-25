@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:velvet/src/rust/api/types.dart';
 import 'package:velvet/src/state/secret_store.dart';
 import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/util/repeat_presets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fakes.dart';
@@ -75,6 +77,58 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getInt('reminderMinutes'), -1);
     expect((await AppSettings.load()).reminderMinutes, isNull);
+  });
+
+  test('the add sheet draft round-trips', () async {
+    final s = await load();
+    expect(s.addDraft, isNull);
+    const rules = <RepeatRuleDto?>[
+      null,
+      RepeatRuleDto(
+        freq: FreqDto.weekly,
+        interval: 2,
+        weekdays: [WeekdayDto.mon, WeekdayDto.fri],
+        end: RepeatEndDto.never(),
+      ),
+      RepeatRuleDto(
+        freq: FreqDto.monthly,
+        interval: 1,
+        weekdays: [],
+        monthly: MonthlyByDto.dayOfMonth(31),
+        end: RepeatEndDto.on_('2027-01-31'),
+      ),
+      RepeatRuleDto(
+        freq: FreqDto.monthly,
+        interval: 1,
+        weekdays: [],
+        monthly: MonthlyByDto.nthWeekday(n: -1, weekday: WeekdayDto.sun),
+        end: RepeatEndDto.after(13),
+      ),
+    ];
+    const whens = [WhenDto.allDay('2026-12-04'), WhenDto.at(1796378400000)];
+    for (final rule in rules) {
+      for (final when in whens) {
+        s.addDraft = NewTaskDto(
+          list: const ListKeyDto.named('Errands'),
+          parent: 'p',
+          title: 'Call "mum"',
+          details: 'a\nb',
+          when: when,
+          starred: true,
+          priority: 'H',
+          repeat: rule,
+          nag: 15,
+          tags: const [],
+        );
+        final d = (await AppSettings.load()).addDraft!;
+        expect((d.title, d.details, d.parent), ('Call "mum"', 'a\nb', 'p'));
+        expect(d.list, const ListKeyDto.named('Errands'));
+        expect((d.when, d.starred, d.priority, d.nag), (when, true, 'H', 15));
+        expect(ruleEquals(d.repeat, rule), isTrue);
+      }
+    }
+    s.addDraft = null;
+    expect((await AppSettings.load()).addDraft, isNull);
   });
 
   test('shownReminders round-trips as JSON', () async {
