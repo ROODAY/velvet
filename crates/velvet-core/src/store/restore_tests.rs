@@ -725,6 +725,90 @@ async fn offline_changes_meet_a_new_key() {
     }
 }
 
+/// The clocks of two devices differ. A change made after another one was seen
+/// counts, whatever the times say, also when the key was replaced in between.
+#[tokio::test]
+async fn clocks_that_differ_meet_a_new_key() {
+    for renewed in [false, true] {
+        let cloud = Cloud::new(true);
+        let (mut a, mut b, ..) = four_tasks(&cloud).await;
+        let ids = ["edit", "complete", "move"].map(|t| id_of(&a, t));
+        let [seen, unsent, again] = ids;
+        at(&mut b, 300);
+        b.update_task(seen, title("1")).await.unwrap();
+        b.update_task(again, title("x")).await.unwrap();
+        sync(&mut b, &cloud).await;
+        sync(&mut a, &cloud).await;
+        at(&mut a, 240);
+        a.update_task(again, title("y")).await.unwrap();
+        at(&mut a, 250);
+        a.update_task(seen, title("2")).await.unwrap();
+        a.update_task(again, title("x")).await.unwrap();
+        a.update_task(unsent, title("3")).await.unwrap();
+        sync(&mut a, &cloud).await;
+        let mut c = open().await;
+        sync(&mut c, &cloud).await;
+        // Not sent yet, and the clock is behind.
+        at(&mut c, 200);
+        c.update_task(unsent, title("4")).await.unwrap();
+        at(&mut c, 270);
+        c.update_task(again, title("z")).await.unwrap();
+        if renewed {
+            new_key(&cloud, Uuid::from_u128(2)).await;
+        }
+        sync(&mut b, &cloud).await;
+        sync(&mut c, &cloud).await;
+        assert_same(&mut [&mut a, &mut b, &mut c], &cloud).await;
+        assert_eq!(titles(&a), ["2", "4", "delete", "z"], "{renewed}");
+    }
+}
+
+/// The server was swapped for a backup without the version that a device started
+/// from: reading what came before that ends.
+#[tokio::test]
+async fn reading_a_history_that_doesnt_lead_there_ends() {
+    let cloud = Cloud::new(false);
+    let (mut a, ..) = four_tasks(&cloud).await;
+    for n in 0..5 {
+        a.set_details(id_of(&a, "edit"), &format!("{n}")).await;
+        sync(&mut a, &cloud).await;
+    }
+    let backup = cloud.backup();
+    cloud.0.borrow_mut().snapshots = true;
+    a.set_details(id_of(&a, "edit"), "last").await;
+    sync(&mut a, &cloud).await;
+    let mut c = open().await;
+    let server = &mut cloud.server();
+    c.sync_own_with(server, false).await.unwrap();
+    // Some of it was read before.
+    c.read_earlier_from(server, 2).await.unwrap();
+    let (from, to) = c.gap.unwrap();
+    assert!(!from.is_nil());
+    let whole = cloud.backup();
+    cloud.restore(backup.clone());
+    cloud.0.borrow_mut().requests = 0;
+    for _ in 0..50 {
+        c.read_earlier_from(server, 2).await.unwrap();
+    }
+    assert_eq!(c.gap, None);
+    assert!(cloud.0.borrow().requests < 12);
+    // The server is as before: it is read after the next sync, also when what
+    // was read isn't from there.
+    cloud.restore(whole);
+    c.sync_own_with(server, false).await.unwrap();
+    assert!(c.gap.is_some());
+    c.gap = Some((Uuid::from_u128(9), to));
+    while c.gap.is_some() {
+        c.read_earlier_from(server, 2).await.unwrap();
+    }
+    assert!(known(&mut c).await.1.is_whole());
+    cloud.restore(backup);
+    // The next sync finds out, and has it all.
+    sync(&mut c, &cloud).await;
+    assert_same(&mut [&mut a, &mut c], &cloud).await;
+    assert_eq!(c.index().task(id_of(&c, "edit")).unwrap().details, "last");
+}
+
 /// A device that doesn't know when anything was changed comes back after a new
 /// key. A change that others made while it was away counts, also one that is
 /// older than what this device last saw, as it was sent late.
@@ -1082,6 +1166,40 @@ async fn note(s: &mut Mem, ledger: &mut Ledger) {
     }
 }
 
+/// Changes that were seen when another one was made in their place.
+type Replaced = HashSet<(Uuid, String, Option<String>, i64)>;
+
+/// Adds those that `s` replaced and hasn't sent.
+async fn note_replaced(s: &mut Mem, replaced: &mut Replaced) {
+    let mut set = HashMap::new();
+    let (unsynced, journal) = known(s).await;
+    for op in unsynced {
+        if let Operation::Update {
+            uuid,
+            property,
+            old_value,
+            value,
+            timestamp,
+        } = op
+        {
+            // Changed back: it may have the time of the first one.
+            replaced.retain(|(u, p, v, _)| (u, p, v) != (&uuid, &property, &value));
+            let key = (uuid, property);
+            let before = set.insert(key.clone(), timestamp);
+            if let Some(at) = before.or_else(|| journal.changed(key.0, &key.1)) {
+                let at = at.timestamp_nanos_opt().unwrap();
+                replaced.insert((key.0, key.1, old_value, at));
+            }
+        }
+    }
+}
+
+async fn known(s: &mut Mem) -> (Vec<Operation>, super::journal::Journal) {
+    let (unsynced, base) = s.unsynced_and_base().await.unwrap();
+    let entries = s.journal_entries().await;
+    (unsynced, super::journal::Journal::new(&entries, base))
+}
+
 type Drops = HashSet<(Uuid, String)>;
 
 /// The properties whose change on this device its next sync drops, with its
@@ -1219,15 +1337,26 @@ enum Run {
     /// Some don't know that, as requests fail and journals get lost. The server
     /// loses nothing.
     Doubts,
-    /// Both. An older change may win then, but no task is lost.
+    /// Both, and the clocks differ. An older change may win then, but no task is
+    /// lost.
     Both,
+    /// Only the key is replaced, and the devices' clocks differ. The times say
+    /// nothing then, but no change comes back that somebody replaced knowingly.
+    Clocks,
 }
 
 async fn one_run(seed: u64, snapshots: bool, run: Run) {
-    let doubts = run != Run::Disasters;
+    let doubts = matches!(run, Run::Doubts | Run::Both);
+    let disaster = matches!(run, Run::Disasters | Run::Both);
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let cloud = Cloud::new(snapshots);
+    // How far each device's clock is off.
+    let off = [0; 5].map(|_| match run {
+        Run::Clocks | Run::Both => dice.roll(400) as i64 - 200,
+        _ => 0,
+    });
     let mut ledger = Ledger::default();
+    let mut replaced = Replaced::new();
     let mut drops = Drops::new();
     // The settings are there from the start, with the account's ids after it
     // got a new key.
@@ -1246,7 +1375,7 @@ async fn one_run(seed: u64, snapshots: bool, run: Run) {
     for step in 1..=70 {
         if devices.len() < 5 && dice.roll(30) == 0 {
             let mut n = open().await;
-            at(&mut n, step as i64 * 10);
+            at(&mut n, step as i64 * 10 + off[devices.len()]);
             let mut on = Uuid::nil();
             comes_back(&mut n, &mut on, &cloud, &mut dice, doubts).await;
             note(&mut n, &mut ledger).await;
@@ -1258,11 +1387,14 @@ async fn one_run(seed: u64, snapshots: bool, run: Run) {
         }
         let n = dice.roll(devices.len());
         let s = &mut devices[n];
-        at(s, step as i64 * 10);
+        at(s, step as i64 * 10 + off[n]);
         match dice.roll(16) {
             0..10 => {
                 change(s, &mut dice, step, &work).await;
                 note(s, &mut ledger).await;
+                if run == Run::Clocks {
+                    note_replaced(s, &mut replaced).await;
+                }
             }
             10..13 => {
                 note_drops(s, &cloud, &mut drops).await;
@@ -1286,7 +1418,7 @@ async fn one_run(seed: u64, snapshots: bool, run: Run) {
                 note(s, &mut ledger).await;
             }
             14 if dice.roll(2) == 0 => backup = cloud.backup(),
-            15 if run != Run::Doubts && step > 15 && disasters < 3 && dice.roll(3) == 0 => {
+            15 if disaster && step > 15 && disasters < 3 && dice.roll(3) == 0 => {
                 disasters += 1;
                 match dice.roll(2) {
                     0 => cloud.empty(),
@@ -1307,7 +1439,7 @@ async fn one_run(seed: u64, snapshots: bool, run: Run) {
     }
     // One more, so that every run has one, and everybody comes back.
     match dice.roll(2) {
-        _ if run == Run::Doubts => new_key(&cloud, dice.id()).await,
+        _ if !disaster => new_key(&cloud, dice.id()).await,
         0 => cloud.empty(),
         _ => cloud.restore(backup),
     }
@@ -1319,7 +1451,7 @@ async fn one_run(seed: u64, snapshots: bool, run: Run) {
         while !order.is_empty() {
             let n = order.swap_remove(dice.roll(order.len()));
             // Later than all that it may get: a sync can end a series of repeats.
-            at(&mut devices[n], 800);
+            at(&mut devices[n], 800 + off[n]);
             note_drops(&mut devices[n], &cloud, &mut drops).await;
             let doubts = doubts && round == 0;
             comes_back(&mut devices[n], &mut has[n], &cloud, &mut dice, doubts).await;
@@ -1346,11 +1478,22 @@ async fn one_run(seed: u64, snapshots: bool, run: Run) {
             "seed {seed}, {run:?}: device {n} differs"
         );
     }
+    let (_, journal) = known(&mut fresh).await;
+    for (uuid, property, value, at) in replaced {
+        let now = want.get(&uuid).and_then(|r| r.get(&property));
+        let set = journal.changed(uuid, &property);
+        let is_back =
+            now == value.as_ref() && set.is_some_and(|t| t.timestamp_nanos_opt() == Some(at));
+        assert!(
+            !is_back || property == MODIFIED || drops.contains(&(uuid, property.clone())),
+            "seed {seed}, snapshots {snapshots}: {property} of {uuid} is {now:?} again"
+        );
+    }
     for ((uuid, property), (_, last)) in &ledger {
         let Some(got) = want.get(uuid) else {
             panic!("seed {seed}, snapshots {snapshots}, {run:?}: {uuid} is lost");
         };
-        if run == Run::Both {
+        if matches!(run, Run::Both | Run::Clocks) {
             continue;
         }
         let got = got.get(property);
@@ -1365,13 +1508,13 @@ async fn one_run(seed: u64, snapshots: bool, run: Run) {
 /// Devices edit, sync, stop halfway, replace the key and come back in any order,
 /// to a server that lost some or all it had: they end up the same, with every
 /// task, and with the last change made to each property. So a deleted task stays
-/// deleted too.
+/// deleted too. [`Run`] has what each kind can't keep.
 #[tokio::test]
 async fn nothing_is_lost_at_random() {
     let from = |name: &str, or: u64| std::env::var(name).map_or(or, |s| s.parse().unwrap());
     let first = from("VELVET_RESTORE_FROM", 1);
     for seed in first..first + from("VELVET_RESTORE_SEEDS", 100) {
-        for run in [Run::Disasters, Run::Doubts, Run::Both] {
+        for run in [Run::Disasters, Run::Doubts, Run::Both, Run::Clocks] {
             one_run(seed, false, run).await;
             one_run(seed, true, run).await;
         }

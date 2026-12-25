@@ -526,6 +526,10 @@ pub fn redirect_server(to: &str) -> String {
 pub enum Fault {
     /// Answer `500` without passing the request on.
     Refuse,
+    /// Pass the request on, then change a byte of the body it answers: the
+    /// first or the last one.
+    GarbleFirst,
+    GarbleLast,
     /// Pass the request on, then answer `500` instead of the server's reply
     /// (a reply lost on the way back).
     LoseReply,
@@ -667,6 +671,15 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
             if fault == Some(Fault::LoseReply) || reply.is_empty() {
                 let _ = stream.write_all(FAILED.as_bytes());
             } else {
+                let body = reply.windows(4).position(|w| w == b"\r\n\r\n");
+                let byte = match fault {
+                    Some(Fault::GarbleFirst) => body.map(|at| at + 4),
+                    Some(Fault::GarbleLast) => Some(reply.len() - 1),
+                    _ => None,
+                };
+                if let Some(byte) = byte.and_then(|n| reply.get_mut(n)) {
+                    *byte ^= 1;
+                }
                 let _ = stream.write_all(&reply);
             }
         }

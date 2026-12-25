@@ -147,16 +147,20 @@ impl From<PrepareError> for VelvetError {
     }
 }
 
-const DAMAGED: &str = "A part of this account on the server is damaged, so its key can't be replaced. This device has all your tasks: you can delete the account and create it again.";
+const UNREADABLE: &str = "Part of this account's history on the server can't be read, so its key can't be replaced. Your old key keeps working.";
 
-/// Reads what comes after `history`. A request that fails on the way is made
-/// again: an account can take thousands.
+/// Reads what comes after `history`, for a device that just synced: its key is
+/// right. A request that fails on the way is made again: an account can take
+/// thousands.
 async fn read_on(connection: &mut Connection, history: &mut History) -> Result<()> {
     let mut left = 2;
     loop {
         let server = connection.start_sync();
         match restore::fetch_more(server.as_mut(), history).await {
             Err(VelvetError::SyncUnreachable(_)) if left > 0 => left -= 1,
+            Err(VelvetError::Corrupt(_) | VelvetError::WrongKey) => {
+                return Err(VelvetError::InvalidInput(UNREADABLE.into()));
+            }
             out => return out,
         }
     }
@@ -250,16 +254,7 @@ async fn prepare_inner<H: Http>(
         Err(e) => return Err(failed(PrepareStage::Sync, e, false)),
     }
     // Most of it before the begin, as nobody can write after that.
-    let read = |e| {
-        // The device just synced, so its key is right and trying again won't help.
-        let e = match e {
-            VelvetError::Corrupt(_) | VelvetError::WrongKey => {
-                VelvetError::InvalidInput(DAMAGED.into())
-            }
-            e => e,
-        };
-        failed(PrepareStage::Read, e, dropped_earlier)
-    };
+    let read = |e| failed(PrepareStage::Read, e, dropped_earlier);
     let mut connection = Connection::open(old).await.map_err(read)?;
     let mut history = History::default();
     read_on(&mut connection, &mut history).await.map_err(read)?;

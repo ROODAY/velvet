@@ -4243,6 +4243,17 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.stage, crate::rotation::PrepareStage::Read);
         assert!(!e.stage.begun(), "nobody else was held up");
+        // A version that can't be decrypted: trying again won't help.
+        for fault in [Fault::GarbleFirst, Fault::GarbleLast] {
+            proxy.heal();
+            proxy.fail("get-child-version/00000000-", fault);
+            let e = crate::rotation::prepare(&a, &api(&through), &k.session, &k.password, &old)
+                .await
+                .unwrap_err();
+            assert!(!e.stage.begun());
+            let says = "Part of this account's history on the server can't be read, so its key can't be replaced. Your old key keeps working.";
+            assert_eq!(e.error.to_string(), says);
+        }
         add(&a, "after").await;
         a.sync(k.config(false)).await.unwrap();
         proxy.heal();

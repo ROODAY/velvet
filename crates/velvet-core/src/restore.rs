@@ -8,7 +8,11 @@
 //! times it was changed at, so that other devices compare it as usual.
 //!
 //! Where both sides have a value and they differ:
-//! - what this device hasn't changed since the last version it saw gives way;
+//! - a change that was made to replace the other one wins, whatever the times
+//!   say, as clocks differ. The server's history has it after the one of this
+//!   device, or this device made it to the value that the server still has. (An
+//!   ordinary sync compares the times before it sends, so what comes later in the
+//!   history with an earlier time was made by somebody who had seen the other);
 //! - otherwise the later change wins, by the times of the operations. Where one
 //!   isn't known, the record's `modified` is the latest it can be, and the value
 //!   that the other side's change replaced is the older one. Such a time is
@@ -35,7 +39,7 @@ use crate::keys::{
     encode_ts,
 };
 use crate::store::journal::{Did, Entry, Journal};
-use crate::sync::{is_gone, is_unknown, map_sync_error};
+use crate::sync::{is_gone, is_not_sealed, is_unknown, key_error, map_sync_error};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -131,14 +135,19 @@ impl History {
     }
 }
 
-/// Reads the server's whole history.
+/// Reads the server's whole history, for a sync.
 pub(crate) async fn fetch(server: &mut dyn Server) -> Result<History> {
     let mut history = History::default();
-    fetch_more(server, &mut history).await?;
-    Ok(history)
+    match fetch_more(server, &mut history).await {
+        // As any sync says it.
+        Err(e @ VelvetError::WrongKey) => Err(VelvetError::SyncRejected(e.to_string())),
+        read => read.map(|()| history),
+    }
 }
 
 /// Reads what comes after `history`. A failure keeps what was read until then.
+/// A version that can't be decrypted is `WrongKey`, one that can't be read
+/// otherwise `Corrupt`.
 pub(crate) async fn fetch_more(server: &mut dyn Server, history: &mut History) -> Result<()> {
     let mut met: HashSet<Uuid> = history.versions.iter().map(|(id, _)| *id).collect();
     let mut last = history.versions.last().map_or(Uuid::nil(), |(id, _)| *id);
@@ -149,7 +158,10 @@ pub(crate) async fn fetch_more(server: &mut dyn Server, history: &mut History) -
     } = server
         .get_child_version(last)
         .await
-        .map_err(map_sync_error)?
+        .map_err(|e| match is_not_sealed(&e) {
+            true => VelvetError::Corrupt("a version from the server isn't encrypted".into()),
+            false => key_error(e),
+        })?
     {
         if !met.insert(version_id) {
             return Err(goes_round());
@@ -245,8 +257,17 @@ fn time_of(timestamp: DateTime<Utc>) -> When {
 struct Cell {
     value: Option<String>,
     when: When,
-    /// The values it had before this one.
-    past: Vec<Option<String>>,
+    /// The values it had before this one, and when they were set.
+    past: Vec<(Option<String>, DateTime<Utc>)>,
+}
+
+impl Cell {
+    /// Whether another value replaced `mine`, set at `at`. Without the time
+    /// itself the value has to do.
+    fn replaced(&self, mine: Option<&String>, at: When) -> bool {
+        let mut past = self.past.iter();
+        past.any(|(value, set)| value.as_ref() == mine && (!at.exact || *set == at.at))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -300,10 +321,10 @@ fn replay(history: &History) -> HashMap<Uuid, Rec> {
                     r.touched = version;
                     let past = match r.cells.remove(property) {
                         Some(mut c) => {
-                            c.past.push(c.value);
+                            c.past.push((c.value, c.when.at));
                             c.past
                         }
-                        None => vec![None],
+                        None => vec![(None, DateTime::<Utc>::MIN_UTC)],
                     };
                     let cell = Cell {
                         value: value.clone(),
@@ -518,7 +539,7 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                     past: Vec::new(),
                 };
                 // (property, here, there, whether this device's stays, both times,
-                // whether the time here is exact)
+                // whether the same change was made here again later)
                 let mut rows = Vec::new();
                 for k in keys {
                     let mine = map.get(k);
@@ -527,15 +548,17 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                     let theirs = cell.value.as_ref();
                     let at = when(uuid, k, map);
                     let never = found.is_none();
+                    let edit = local.edits.get(&(uuid, k.clone()));
                     let stays = never
                         || mine_stays(MineOrTheirs {
                             property: k,
                             mine,
                             cell,
                             at,
-                            unsynced: local.edits.contains_key(&(uuid, k.clone())),
+                            edit: edit.map(|u| (u.old.as_ref(), journal.changed(uuid, k))),
                         });
-                    rows.push((k, mine, theirs, stays, at.at, cell.when.at, at.exact));
+                    let again = at.exact && at.at > cell.when.at && !cell.replaced(mine, at);
+                    rows.push((k, mine, theirs, stays, at.at, cell.when.at, again));
                 }
                 for k in removed_from(uuid, map) {
                     if !rec.cells.contains_key(k) {
@@ -547,11 +570,11 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                 let deleted = rows.iter().any(|(k, _, theirs, stays, ..)| {
                     *k == STATUS && !stays && theirs.is_some_and(|s| s == "deleted")
                 });
-                for (k, mine, theirs, stays, at, their_at, exact) in rows {
+                for (k, mine, theirs, stays, at, their_at, again) in rows {
                     if mine == theirs {
-                        // The same change, made again later: a third device
-                        // may come back with one made in between.
-                        if exact && at > their_at && k != MODIFIED {
+                        // A third device may come back with a change made in
+                        // between.
+                        if again && k != MODIFIED {
                             plan.give.push(update(uuid, k, theirs, mine, at));
                         }
                         continue;
@@ -611,8 +634,9 @@ struct MineOrTheirs<'a> {
     mine: Option<&'a String>,
     cell: &'a Cell,
     at: When,
-    /// It was changed here since the last sync.
-    unsynced: bool,
+    /// If it was changed here since the last sync: what it was then, and when
+    /// that was set, if this device knows.
+    edit: Option<(Option<&'a String>, Option<DateTime<Utc>>)>,
 }
 
 /// Whether this device's value of a property stays (see the module's text).
@@ -622,11 +646,14 @@ fn mine_stays(p: MineOrTheirs<'_>) -> bool {
         let secs = |v: Option<&String>| v.and_then(|v| v.parse::<i64>().ok());
         return secs(p.mine) > secs(theirs);
     }
-    if !p.at.exact && p.cell.past.iter().any(|v| v.as_ref() == p.mine) {
+    if p.cell.replaced(p.mine, p.at) {
         return false;
     }
-    if p.unsynced && p.at.exact && !p.cell.when.exact {
-        return true;
+    if let Some((old, set)) = p.edit {
+        let made_to_theirs = old == theirs && set == Some(p.cell.when.at);
+        if made_to_theirs || (p.at.exact && !p.cell.when.exact) {
+            return true;
+        }
     }
     p.at.at > p.cell.when.at
 }

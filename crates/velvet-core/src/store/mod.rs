@@ -80,6 +80,8 @@ pub struct Store<S: Storage> {
     /// at for what is missing in it, and that ([`Store::read_earlier`]).
     noted_to: Option<Uuid>,
     gap: Option<(Uuid, Uuid)>,
+    /// Whether that was read from the first version on since the last sync.
+    read_from_start: bool,
     /// There are old deleted tasks to blank after the next sync.
     blank_due: bool,
     /// Added to the clock; zero but in tests.
@@ -132,6 +134,7 @@ impl<S: Storage> Store<S> {
             journal: journal::Slot::Memory,
             noted_to: None,
             gap: None,
+            read_from_start: false,
             blank_due: false,
             clock_offset: chrono::Duration::zero(),
         };
@@ -366,6 +369,7 @@ impl<S: Storage> Store<S> {
 
     /// Finds out what the journal lacks, when it may lack something.
     async fn look_for_gap(&mut self) -> Result<()> {
+        self.read_from_start = false;
         if self.noted_to.is_none() {
             let base = self.unsynced_and_base().await?.1;
             let journal = journal::Journal::new(&self.journal_entries().await, base);
@@ -402,6 +406,7 @@ impl<S: Storage> Store<S> {
         let Some((from, to)) = self.gap else {
             return Ok(());
         };
+        self.read_from_start |= from.is_nil();
         let read = restore::fetch_earlier(server.as_mut(), (from, to), limit).await?;
         self.gap = match read {
             Some(mut entry) => {
@@ -418,8 +423,12 @@ impl<S: Storage> Store<S> {
                 (read_to != to).then_some((read_to, to))
             }
             // What was read isn't there any more: from the start again.
-            None if !from.is_nil() => Some((Uuid::nil(), to)),
-            None => None,
+            None if !self.read_from_start => Some((Uuid::nil(), to)),
+            // It doesn't lead there. The next sync finds out why.
+            None => {
+                self.noted_to = None;
+                None
+            }
         };
         Ok(())
     }
@@ -1469,6 +1478,13 @@ mod tests {
         let e = s.sync(&wrong_key).await.unwrap_err();
         assert!(matches!(e, VelvetError::SyncRejected(_)), "{e:?}");
         assert!(s.connection.is_none(), "kept after a failure");
+        // Also when it is combined with all that the server has.
+        let mut away = mem_store(TZ).await;
+        away.create_list("Away").await.unwrap();
+        let elsewhere = Account::new(&srv).await.config(false);
+        away.sync(&elsewhere).await.unwrap();
+        let e = away.sync_own(&wrong_key).await.unwrap_err();
+        assert!(matches!(e, VelvetError::SyncRejected(_)), "{e:?}");
 
         s.sync(&cfg).await.unwrap();
         assert_eq!(s.index().lists.len(), 3);

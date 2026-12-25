@@ -357,7 +357,7 @@ async fn check_key_on(server: &mut dyn Server) -> Result<KeyCheck> {
 }
 
 /// [`VelvetError::WrongKey`] for a decrypt failure, else [`map_sync_error`].
-fn key_error(e: taskchampion::Error) -> VelvetError {
+pub(crate) fn key_error(e: taskchampion::Error) -> VelvetError {
     if let taskchampion::Error::Other(a) = &e {
         let root = a.chain().last().map(|c| c.to_string()).unwrap_or_default();
         if root.starts_with("error while unsealing") {
@@ -592,6 +592,13 @@ impl Server for GuardedServer {
     async fn latest_version_id(&mut self) -> TcResult<VersionId> {
         self.inner.latest_version_id().await
     }
+}
+
+/// Whether `e` is about a version that isn't what TaskChampion encrypts to, so
+/// no key opens it.
+pub(crate) fn is_not_sealed(e: &taskchampion::Error) -> bool {
+    let starts = ["envelope is too small", "unrecognized encryption envelope"];
+    matches!(e, taskchampion::Error::Server(s) if starts.iter().any(|t| s.starts_with(t)))
 }
 
 /// Whether `e` is the `410` of a version the server doesn't know.
