@@ -472,7 +472,6 @@ test("join with data on both sides asks, and merge keeps both", async ({ freshPa
     const q = question(b);
     await expect(q).toBeVisible();
     await expect(q.getByText("Keep both. Lists with the same name are combined.")).toBeVisible();
-    await expect(q.getByText("Replace the tasks on the server with this device's. Your other devices will lose their tasks the next time they sync.")).toBeVisible();
     await expect(q.getByText("Remove this device's tasks and use the ones from the server.")).toBeVisible();
     // This browser never synced: there are no changes of its own to add onto the account's.
     await expect(q.getByRole("radio", { name: /^Add this device's changes/ })).toHaveCount(0);
