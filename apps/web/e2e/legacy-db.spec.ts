@@ -120,41 +120,6 @@ const openTasks = (page: Page) =>
     return v.open.map((n) => [n.task.title, n.task.details]);
   });
 
-/** The stored map of `uuid` in `db`'s tasks store, and how many operations are unsynced. */
-const stored = (page: Page, db: string, uuid: string) =>
-  page.evaluate(
-    ({ db, uuid }) =>
-      new Promise<{ keys: string[]; unsynced: number }>((resolve, reject) => {
-        const r = indexedDB.open(db);
-        r.onerror = () => reject(r.error);
-        r.onsuccess = () => {
-          const tx = r.result.transaction(["tasks", "operations"]);
-          const t = tx.objectStore("tasks").get(uuid);
-          const n = tx.objectStore("operations").index("operations_by_unsynced").count();
-          tx.oncomplete = () => {
-            r.result.close();
-            resolve({ keys: [...(t.result as Map<string, string>).keys()].sort(), unsynced: n.result });
-          };
-        };
-      }),
-    { db, uuid },
-  );
-
-test("a Prio 0.7 browser database moves to Velvet with its unsynced changes", async ({ freshPage: page }) => {
-  await seed(page, { prio: true, settings: true });
-  expect(await databases(page)).toEqual(["prio", "prio-settings"]);
-  await openApp(page, { paired: false });
-  // The settings came along: still "on this device only", no welcome screen.
-  expect(await page.evaluate(() => window.__velvet!.call<string>({ op: "deviceMode" }))).toBe("local");
-  await expect.poll(() => openTasks(page), { timeout: 15_000 }).toEqual([["from Prio", "notes from Prio"]]);
-  expect(await databases(page)).toEqual(["velvet", "velvet-settings"]);
-  // Migrated to schema 3 at open; the 0.7 edits are still waiting to sync, with the migration's after them.
-  const t = await stored(page, "velvet", FROM_PRIO);
-  expect(t.keys).toContain("velvet_details");
-  expect(t.keys).not.toContain("prio.details");
-  expect(t.unsynced).toBeGreaterThan(5);
-});
-
 test("a pending Prio sign-out wipe still completes", async ({ freshPage: page }) => {
   await seed(page, { prio: true, settings: true, wipePending: true });
   await openApp(page, { paired: false });

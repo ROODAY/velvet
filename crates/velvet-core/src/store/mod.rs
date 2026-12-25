@@ -13,7 +13,7 @@ mod undo;
 use crate::error::{Result, VelvetError};
 use crate::index::Index;
 use crate::join::{RemoteSummary, probe_remote_on};
-use crate::keys::{META_UUID, MODIFIED, SCHEMA_VERSION, STATUS, decode_ts, encode_ts, legacy};
+use crate::keys::{META_UUID, MODIFIED, SCHEMA_VERSION, STATUS, decode_ts, encode_ts};
 use crate::model::MetaRecord;
 use crate::record::{Record, force_meta_fields, parse_record, write_meta_fields};
 use crate::restore;
@@ -61,11 +61,6 @@ pub struct Store<S: Storage> {
     /// The data is from a newer Velvet (schema above [`SCHEMA_VERSION`]):
     /// reads work, every write and sync is refused with `UpdateRequired`.
     newer: bool,
-    /// Why the last migration pass after a sync failed, if it did.
-    migration_error: Option<String>,
-    /// The stored data may still need migrating: it was opened without that,
-    /// or the last pass failed.
-    migrate_due: bool,
     /// Whether a sync leaves its connection for the next one. Only in a
     /// browser, which looks after its own sockets: anywhere else a sync after
     /// a network outage could wait 30 s on one that is dead, and TaskChampion
@@ -89,9 +84,9 @@ pub struct Store<S: Storage> {
 }
 
 impl<S: Storage> Store<S> {
-    /// Opens the store: blanks tasks deleted long ago, brings the data to the
-    /// current schema (creating the settings record, migrating schema 2 data)
-    /// and builds the index. Data from a newer Velvet is `UpdateRequired`.
+    /// Opens the store: blanks tasks deleted long ago, creates the settings
+    /// record if absent and builds the index. Data from a newer Velvet is
+    /// `UpdateRequired`; schema 1 and 2 data are refused.
     pub async fn open(storage: S, tz: Tz) -> Result<Store<S>> {
         Self::open_with(storage, tz, true, false).await
     }
@@ -104,9 +99,9 @@ impl<S: Storage> Store<S> {
         Self::open_with(storage, tz, true, true).await
     }
 
-    /// Like [`Store::open_readable`] but without creating the settings record
-    /// (or migrating), so a fresh store holds no operations at all and a sync
-    /// of it uploads nothing.
+    /// Like [`Store::open_readable`] but without creating the settings record,
+    /// so a fresh store holds no operations at all and a sync of it uploads
+    /// nothing.
     pub(crate) async fn open_bare(storage: S, tz: Tz) -> Result<Store<S>> {
         Self::open_with(storage, tz, false, true).await
     }
@@ -126,8 +121,6 @@ impl<S: Storage> Store<S> {
             index: Arc::new(Index::from_records([], tz)),
             tz,
             newer: false,
-            migration_error: None,
-            migrate_due: !with_meta,
             keep_connection: cfg!(target_arch = "wasm32"),
             connection: None,
             history: undo::History::new(),
@@ -145,11 +138,14 @@ impl<S: Storage> Store<S> {
             if !tolerate_newer {
                 return Err(VelvetError::UpdateRequired);
             }
-            // Read-only: nothing is blanked, set up or migrated.
+            // Read-only: nothing is blanked or set up.
             store.index_from(all);
             return Ok(store);
         }
-        let current = stored == Some(SCHEMA_VERSION) && !holds_legacy(&all);
+        if stored == Some(2) {
+            return Err(schema_2_data());
+        }
+        let current = stored == Some(SCHEMA_VERSION);
         let mut blank = blank_old_deleted(&all, store.now());
         if !blank.is_empty() && !store.unsynced_and_base().await?.1.is_nil() {
             // Another device may have brought one back.
@@ -162,7 +158,7 @@ impl<S: Storage> Store<S> {
             return Ok(store);
         }
         if !blank.is_empty() {
-            // As after a migration: an undo must not reach it.
+            // An undo must not reach it.
             blank.push(Operation::UndoPoint);
             store.replica.commit_operations(blank).await?;
         }
@@ -657,7 +653,7 @@ impl<S: Storage> Store<S> {
         self.history.sync_starts();
         let synced = self.replica.sync(server, avoid_snapshots).await;
         self.save_journal().await;
-        if synced.is_ok() && self.seen.idle_sync.load(Ordering::Relaxed) && !self.migrate_due {
+        if synced.is_ok() && self.seen.idle_sync.load(Ordering::Relaxed) {
             // Nothing was stored, so the index is still right.
             return Ok(SyncOutcome {
                 changed: self.end_deleted_series().await?,
@@ -667,31 +663,7 @@ impl<S: Storage> Store<S> {
             });
         }
         // A failed sync may still have applied pulled versions, so always refresh.
-        let all = self.all_data().await?;
-        let legacy = holds_legacy(&all);
-        self.index_from(all);
-        // Records pulled from a device that still writes schema 2 (or a first
-        // sync that brought schema 2 data to a device that already created
-        // its settings) are migrated now. Data the pull showed to be from a
-        // newer Velvet is left alone.
-        // A failure here is not the sync's: the pulled data stays, the next
-        // sync tries again, and the reason is kept for `migration_error`.
-        if synced.is_ok() && !self.newer {
-            let migrated = if legacy {
-                self.migrate(false).await
-            } else {
-                Ok(false)
-            };
-            match migrated {
-                Ok(true) => {
-                    self.migration_error = None;
-                    self.refresh().await?;
-                }
-                Ok(false) => self.migration_error = None,
-                Err(e) => self.migration_error = Some(e.to_string()),
-            }
-            self.migrate_due = self.migration_error.is_some();
-        }
+        self.refresh().await?;
         synced.map_err(map_sync_error)?;
         // The sync went through, and so did what it pulled: from here on
         // this device only reads.
@@ -905,12 +877,6 @@ impl<S: Storage> Store<S> {
         Ok(())
     }
 
-    /// Why the migration after the last sync failed, if it did (the sync itself
-    /// went through; the next one retries).
-    pub fn migration_error(&self) -> Option<&str> {
-        self.migration_error.as_deref()
-    }
-
     /// Whether the data is from a newer Velvet (see [`Store::open_readable`]).
     pub fn needs_update(&self) -> bool {
         self.newer
@@ -922,9 +888,8 @@ impl<S: Storage> Store<S> {
         Ok(data.and_then(|d| schema_of(&d, self.tz)))
     }
 
-    /// Creates the settings record (schema 3) if absent, rejects schema 1
-    /// data, and migrates schema 2 data. Deliberately has no undo point, so
-    /// none of it is ever undoable.
+    /// Creates the settings record (schema 3) if absent and rejects schema 1
+    /// data. Deliberately has no undo point, so this is never undoable.
     async fn ensure_schema(&mut self) -> Result<()> {
         let stored = self.stored_schema().await?;
         match stored {
@@ -943,98 +908,7 @@ impl<S: Storage> Store<S> {
                 self.replica.commit_operations(ops).await?;
             }
         }
-        // A replica whose settings are still schema 2 migrates its own copy
-        // of data some other device may have migrated, and edited since: its
-        // changes are stamped with the epoch so any real edit wins.
-        self.migrate(stored == Some(2)).await?;
         Ok(())
-    }
-
-    /// Brings every record that still holds schema 2 keys to schema 3 (see
-    /// [`crate::migrate`]), in one commit; returns whether it wrote anything.
-    /// Runs at open and after every sync, and costs one read of the records
-    /// when there is nothing to do.
-    ///
-    /// The commit has no undo point of its own, and ends with one: a later
-    /// `undo` reverts back to the last undo point, which must not reach the
-    /// migration (an undo of the migration would put schema 2 keys under
-    /// schema 3). It does not set `modified`: the migration is not an edit.
-    ///
-    /// `at_epoch`: stamp every change with the Unix epoch instead of now,
-    /// except what this replica's own unsynced 0.7 edits decide: that takes
-    /// the time of the edit (see [`crate::migrate::plan_at_epoch`]).
-    /// TaskChampion resolves two updates of one property by the later
-    /// timestamp (and, on a tie with different values, takes the server's), so
-    /// a stale replica's migration never beats a later edit made elsewhere,
-    /// and the server's copy of the same migration is adopted. The pass after
-    /// a sync uses the current time: what it migrates are legacy values an
-    /// older device wrote after the data was migrated, which are real edits.
-    async fn migrate(&mut self, at_epoch: bool) -> Result<bool> {
-        let mut all = self.all_data().await?;
-        if !holds_legacy(&all) {
-            return Ok(false);
-        }
-        let maps: HashMap<Uuid, HashMap<String, String>> = all
-            .iter()
-            .map(|(uuid, d)| {
-                (
-                    *uuid,
-                    d.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-                )
-            })
-            .collect();
-        let mut ops = Operations::new();
-        if at_epoch {
-            // This replica's unsynced operations are all 0.7's: its settings
-            // are still schema 2, so no Velvet ever wrote here.
-            let mut local = crate::migrate::LocalWrites::new();
-            for op in self.unsynced_operations().await? {
-                if let Operation::Update {
-                    uuid,
-                    property,
-                    value,
-                    timestamp,
-                    ..
-                } = op
-                {
-                    let slot = local
-                        .entry((uuid, property))
-                        .or_insert((timestamp, value.clone()));
-                    if timestamp >= slot.0 {
-                        *slot = (timestamp, value);
-                    }
-                }
-            }
-            for (uuid, changes) in crate::migrate::plan_at_epoch(&maps, self.tz, &local) {
-                let Some(data) = all.get(&uuid) else {
-                    continue;
-                };
-                for (key, value, timestamp) in changes {
-                    ops.push(Operation::Update {
-                        uuid,
-                        old_value: data.get(&key).map(String::from),
-                        property: key,
-                        value,
-                        timestamp,
-                    });
-                }
-            }
-        } else {
-            for (uuid, changes) in crate::migrate::plan(&maps, self.tz) {
-                let Some(data) = all.get_mut(&uuid) else {
-                    continue;
-                };
-                for (key, value) in changes {
-                    data.update(key, value, &mut ops);
-                }
-            }
-        }
-        if ops.is_empty() {
-            return Ok(false);
-        }
-        ops.push(Operation::UndoPoint);
-        self.replica.commit_operations(ops).await?;
-        Ok(true)
     }
 }
 
@@ -1052,14 +926,14 @@ fn schema_of(data: &TaskData, tz: Tz) -> Option<u32> {
     };
     Some(
         read(crate::keys::SCHEMA)
-            .or_else(|| read(legacy::SCHEMA))
+            .or_else(|| read(crate::keys::SCHEMA_2))
             .unwrap_or(2),
     )
 }
 
-/// Whether any record still holds a schema 2 key.
-fn holds_legacy(all: &HashMap<Uuid, TaskData>) -> bool {
-    all.values().any(|d| legacy::ALL.iter().any(|k| d.has(k)))
+/// Why schema 2 data (written by Velvet 0.7) is refused.
+pub(crate) fn schema_2_data() -> VelvetError {
+    VelvetError::Corrupt("schema 2 data: open it with Velvet 0.14 first".into())
 }
 
 /// Empties every task and list deleted and not modified for 180 days: only its
@@ -1400,25 +1274,6 @@ mod tests {
             let data = s.load_data(uuid).await.unwrap().unwrap();
             assert_eq!(data.has("description"), kept, "{status} {age}");
         }
-    }
-
-    /// Current settings don't mean every record is current: a migration after
-    /// a sync may have failed. Opening tries it again.
-    #[tokio::test]
-    #[cfg(feature = "native")]
-    async fn open_migrates_a_leftover_record_under_current_settings() {
-        use crate::store::Store;
-        use taskchampion::SqliteStorage;
-        use taskchampion::storage::AccessMode;
-        let tmp = tempfile::tempdir().unwrap();
-        let open = || SqliteStorage::new(tmp.path(), AccessMode::ReadWrite, true);
-        let mut s = Store::open(open().await.unwrap(), NY).await.unwrap();
-        let leftover = legacy_task("t");
-        commit_legacy(&mut s, &[(Uuid::from_u128(1), &as_refs(&leftover))]).await;
-        drop(s);
-        let mut s = Store::open(open().await.unwrap(), NY).await.unwrap();
-        let data = s.load_data(Uuid::from_u128(1)).await.unwrap().unwrap();
-        assert!(!has_legacy_key(&data));
     }
 
     #[tokio::test]
@@ -1812,25 +1667,6 @@ mod tests {
         assert_eq!(full_reads(&b), reads + 1, "receiving");
     }
 
-    /// The migration after a sync is tried again by the next one, even when
-    /// that has nothing else to do.
-    #[tokio::test]
-    async fn a_sync_with_nothing_to_do_still_retries_a_failed_migration() {
-        let shared = Rc::new(RefCell::new(Shared::default()));
-        let mut server: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let mut s = mem_store_in(NY).await;
-        commit_legacy(&mut s, &[(Uuid::from_u128(1), &as_refs(&legacy_task("t")))]).await;
-        // As a sync leaves it whose migration failed: all synced, not migrated.
-        s.replica.sync(&mut server, false).await.unwrap();
-        s.migration_error = Some("disk full".into());
-        s.migrate_due = true;
-
-        s.sync_with(&mut server, false).await.unwrap();
-        let data = s.load_data(Uuid::from_u128(1)).await.unwrap().unwrap();
-        assert!(!has_legacy_key(&data));
-        assert_eq!(s.migration_error(), None);
-    }
-
     #[tokio::test]
     async fn ensure_schema_with_non_meta_record_at_meta_uuid() {
         use crate::keys::{KIND, KIND_SETTINGS, META_UUID, STATUS};
@@ -2124,17 +1960,20 @@ mod tests {
         assert!(names.contains(&"From A".to_string()), "{names:?}");
     }
 
-    // ---- schema 3 migration and the newer-schema stop ----
+    // ---- Velvet 0.7 (schema 2) data is refused or not understood, and the newer-schema stop ----
 
-    /// Schema 2 records as a 0.7 device stores them, committed as one command
-    /// (with its undo point) onto `s`.
-    async fn commit_legacy<S: taskchampion::storage::Storage>(
+    /// Writes `records` as a 0.7 device does, onto records that are there or new
+    /// ones, as one command (with its undo point).
+    async fn commit_07<S: taskchampion::storage::Storage>(
         s: &mut super::Store<S>,
         records: &[(Uuid, &[(&str, &str)])],
     ) {
         let mut ops = vec![Operation::UndoPoint];
         for (uuid, props) in records {
-            let mut data = taskchampion::TaskData::create(*uuid, &mut ops);
+            let mut data = match s.load_data(*uuid).await.unwrap() {
+                Some(data) => data,
+                None => taskchampion::TaskData::create(*uuid, &mut ops),
+            };
             for (k, v) in *props {
                 data.update(*k, Some(v.to_string()), &mut ops);
             }
@@ -2142,117 +1981,115 @@ mod tests {
         s.replica.commit_operations(ops).await.unwrap();
     }
 
-    fn legacy_meta() -> Vec<(&'static str, &'static str)> {
-        use crate::keys::legacy;
-        vec![
-            ("status", crate::keys::STATUS_META),
-            (legacy::KIND, legacy::KIND_META),
-            (legacy::SCHEMA, "2"),
-        ]
-    }
+    /// The settings record of 0.7.
+    const SETTINGS_07: &[(&str, &str)] = &[
+        ("status", crate::keys::STATUS_META),
+        ("prio.kind", "meta"),
+        ("prio.schema", "2"),
+        ("prio.my_tasks_name", "Old name"),
+        ("prio.order", "z"),
+        ("prio.sort", "title"),
+    ];
 
-    fn legacy_task(title: &str) -> Vec<(&'static str, String)> {
-        use crate::keys::legacy;
-        vec![
-            ("description", title.to_string()),
-            ("status", "pending".to_string()),
-            ("entry", "1700000000".to_string()),
-            // 2026-01-20 12:00 in New York, and the day.
-            ("scheduled", "1768928400".to_string()),
-            (legacy::ALLDAY, "2026-01-20".to_string()),
-            (legacy::DETAILS, "notes".to_string()),
-        ]
-    }
-
-    fn as_refs<'a>(v: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
-        v.iter().map(|(k, v)| (*k, v.as_str())).collect()
-    }
-
-    fn has_legacy_key(data: &taskchampion::TaskData) -> bool {
-        crate::keys::legacy::ALL.iter().any(|k| data.has(k))
-    }
+    /// A task as 0.7 stores it, scheduled all day on 2026-01-20 (noon in New
+    /// York).
+    const TASK_07: &[(&str, &str)] = &[
+        ("description", "from 0.7"),
+        ("status", "pending"),
+        ("entry", "1700000000"),
+        ("scheduled", "1768928400"),
+        ("prio.allday", "2026-01-20"),
+        ("prio.details", "0.7 notes"),
+    ];
 
     const NY: chrono_tz::Tz = chrono_tz::America::New_York;
 
+    async fn old_device() -> super::Store<taskchampion::storage::inmemory::InMemoryStorage> {
+        super::Store::open_bare(taskchampion::storage::inmemory::InMemoryStorage::new(), NY)
+            .await
+            .unwrap()
+    }
+
+    /// Every stored record, as plain maps.
+    async fn records<S: taskchampion::storage::Storage>(
+        s: &mut super::Store<S>,
+    ) -> std::collections::BTreeMap<Uuid, std::collections::BTreeMap<String, String>> {
+        let all = s.all_data().await.unwrap();
+        let map =
+            |d: taskchampion::TaskData| d.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        all.into_iter().map(|(u, d)| (u, map(d))).collect()
+    }
+
     #[tokio::test]
     #[cfg(feature = "native")]
-    async fn open_migrates_schema2_data_and_undo_cannot_undo_it() {
+    async fn schema_2_data_is_refused_and_left_as_it_is() {
+        use crate::error::VelvetError;
         use crate::keys::META_UUID;
-        use crate::model::{TaskId, When};
-        use taskchampion::SqliteStorage;
         use taskchampion::storage::AccessMode;
+        use taskchampion::{Replica, SqliteStorage};
         let tmp = tempfile::tempdir().unwrap();
         let open = || SqliteStorage::new(tmp.path(), AccessMode::ReadWrite, true);
-        let (task, task_props) = (Uuid::from_u128(5), legacy_task("old"));
-        {
-            let mut s = super::Store::open_bare(open().await.unwrap(), NY)
-                .await
-                .unwrap();
-            commit_legacy(
-                &mut s,
-                &[(META_UUID, &legacy_meta()), (task, &as_refs(&task_props))],
-            )
-            .await;
-        }
-        let mut s = super::Store::open(open().await.unwrap(), NY).await.unwrap();
-        assert_eq!(s.index().meta.schema, 3);
-        let t = s.index().task(TaskId(task)).unwrap().clone();
-        assert_eq!(t.details, "notes");
-        assert_eq!(
-            t.when,
-            Some(When::AllDay(
-                chrono::NaiveDate::from_ymd_opt(2026, 1, 20).unwrap()
-            ))
-        );
-        let data = s.load_data(task).await.unwrap().unwrap();
-        assert_eq!(
-            data.get("scheduled"),
-            Some("1768885200"),
-            "midnight in New York"
-        );
-        assert!(!has_legacy_key(&data));
-        assert!(!has_legacy_key(
-            &s.load_data(META_UUID).await.unwrap().unwrap()
-        ));
-        // The migration is not undoable, even right after a 0.7 command with an undo point.
-        assert!(!s.undo().await.unwrap());
-        assert!(!s.undo().await.unwrap());
-        assert!(!has_legacy_key(&s.load_data(task).await.unwrap().unwrap()));
-        assert_eq!(
-            s.load_data(task)
-                .await
-                .unwrap()
-                .unwrap()
-                .get("velvet_details"),
-            Some("notes")
-        );
-        // A command after it undoes alone.
-        let id = s.create_list("Work").await.unwrap();
-        assert!(s.undo().await.unwrap());
-        assert!(s.index().lists.is_empty(), "{id:?}");
-        assert!(!s.undo().await.unwrap());
-        // Reopening finds nothing to do: no new operations.
-        let n = s.replica.num_local_operations().await.unwrap();
+        // Also an old deleted task, which opening would blank.
+        let deleted: &[(&str, &str)] = &[
+            ("description", "gone"),
+            ("status", "deleted"),
+            ("modified", "1600000000"),
+        ];
+        let mut s = super::Store::open_bare(open().await.unwrap(), NY)
+            .await
+            .unwrap();
+        commit_07(
+            &mut s,
+            &[
+                (META_UUID, SETTINGS_07),
+                (Uuid::from_u128(1), TASK_07),
+                (Uuid::from_u128(2), deleted),
+            ],
+        )
+        .await;
+        let before = records(&mut s).await;
+        let ops = s.num_local_operations().await.unwrap();
         drop(s);
-        let mut s = super::Store::open(open().await.unwrap(), NY).await.unwrap();
-        assert_eq!(s.replica.num_local_operations().await.unwrap(), n);
+
+        for how in 0..3 {
+            let storage = open().await.unwrap();
+            let err = match how {
+                0 => super::Store::open(storage, NY).await,
+                1 => super::Store::open_readable(storage, NY).await,
+                _ => super::Store::open_bare(storage, NY).await,
+            }
+            .err()
+            .unwrap();
+            assert!(
+                matches!(&err, VelvetError::Corrupt(m) if m == "schema 2 data: open it with Velvet 0.14 first"),
+                "{err:?}"
+            );
+        }
+
+        let mut replica = Replica::new(open().await.unwrap());
+        let all = replica.all_task_data().await.unwrap();
+        assert_eq!(all.len(), before.len());
+        for (uuid, data) in all {
+            let now: std::collections::BTreeMap<String, String> =
+                data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            assert_eq!(now, before[&uuid]);
+        }
+        assert_eq!(replica.num_local_operations().await.unwrap(), ops);
+        assert_eq!(replica.num_undo_points().await.unwrap(), 1);
     }
 
     #[tokio::test]
     async fn schema_1_legacy_data_is_still_rejected() {
-        use crate::keys::{META_UUID, legacy};
-        let mut b =
-            super::Store::open_bare(taskchampion::storage::inmemory::InMemoryStorage::new(), TZ)
-                .await
-                .unwrap();
-        commit_legacy(
+        use crate::keys::META_UUID;
+        let mut b = old_device().await;
+        commit_07(
             &mut b,
             &[(
                 META_UUID,
                 &[
                     ("status", crate::keys::STATUS_META),
-                    (legacy::KIND, legacy::KIND_META),
-                    (legacy::SCHEMA, "1"),
+                    ("prio.kind", "meta"),
+                    ("prio.schema", "1"),
                 ],
             )],
         )
@@ -2264,476 +2101,136 @@ mod tests {
         );
     }
 
+    /// An old device syncs its edits of tasks that a current one also has, and
+    /// its settings and a task of its own: the current device opens as before,
+    /// with its settings and tasks as they were, and so does a new one.
     #[tokio::test]
-    async fn late_schema2_data_from_sync_is_migrated() {
+    #[cfg(feature = "native")]
+    async fn late_schema2_data_from_sync_changes_nothing_here() {
         use crate::keys::META_UUID;
-        use crate::model::TaskId;
+        use crate::model::{ListKey, NewTask, TaskId, When};
+        use taskchampion::SqliteStorage;
+        use taskchampion::storage::AccessMode;
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 1, d).unwrap();
         let shared = Rc::new(RefCell::new(Shared::default()));
         let mut sa: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let mut sn: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
         let mut sb: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
 
-        // An old device (still on 0.7) writes schema 2 data and syncs it.
-        let mut old =
-            super::Store::open_bare(taskchampion::storage::inmemory::InMemoryStorage::new(), NY)
-                .await
-                .unwrap();
-        let first = legacy_task("first");
-        commit_legacy(
-            &mut old,
-            &[
-                (META_UUID, &legacy_meta()),
-                (Uuid::from_u128(1), &as_refs(&first)),
-            ],
-        )
-        .await;
-        old.sync_with(&mut sb, false).await.unwrap();
-
-        // (a) A new device creates its schema 3 settings at its first open,
-        // then pulls the schema 2 data: that is migrated by the sync.
-        let mut new = mem_store_in(NY).await;
-        assert_eq!(new.index().meta.schema, 3);
-        let out = new.sync_with(&mut sn, false).await.unwrap();
-        assert!(out.changed);
-        let data = new.load_data(Uuid::from_u128(1)).await.unwrap().unwrap();
-        assert!(
-            !has_legacy_key(&data),
-            "{:?}",
-            data.iter().collect::<Vec<_>>()
-        );
-        assert_eq!(data.get("scheduled"), Some("1768885200"));
-        let meta = new.load_data(META_UUID).await.unwrap().unwrap();
-        assert!(
-            !has_legacy_key(&meta),
-            "{:?}",
-            meta.iter().collect::<Vec<_>>()
-        );
-        assert_eq!(meta.get("velvet_schema"), Some("3"));
-        assert_eq!(new.index().meta.schema, 3);
-        assert_eq!(
-            new.index()
-                .task(TaskId(Uuid::from_u128(1)))
-                .unwrap()
-                .details,
-            "notes"
-        );
-        // Not undoable.
-        assert!(!new.undo().await.unwrap());
-
-        // (b) The old device writes another schema 2 record later; an
-        // already migrated device migrates it at its next sync.
-        let second = legacy_task("second");
-        commit_legacy(&mut old, &[(Uuid::from_u128(2), &as_refs(&second))]).await;
-        old.sync_with(&mut sb, false).await.unwrap();
-        let mut a = mem_store_in(NY).await;
-        a.sync_with(&mut sa, false).await.unwrap();
-        let again = a.sync_with(&mut sa, false).await.unwrap();
-        assert!(!again.changed);
-        let third = legacy_task("third");
-        commit_legacy(&mut old, &[(Uuid::from_u128(3), &as_refs(&third))]).await;
-        old.sync_with(&mut sb, false).await.unwrap();
-        assert!(a.sync_with(&mut sa, false).await.unwrap().changed);
-        for n in [1, 2, 3] {
-            let data = a.load_data(Uuid::from_u128(n)).await.unwrap().unwrap();
-            assert!(
-                !has_legacy_key(&data),
-                "{n}: {:?}",
-                data.iter().collect::<Vec<_>>()
-            );
-            assert_eq!(data.get("velvet_details"), Some("notes"));
-        }
-        // With nothing left to migrate, a sync writes nothing.
-        let ops = a.replica.num_local_operations().await.unwrap();
-        a.sync_with(&mut sa, false).await.unwrap();
-        a.sync_with(&mut sa, false).await.unwrap();
-        // (the first of these pushes what the migration wrote; the second adds nothing)
-        assert_eq!(a.replica.num_local_operations().await.unwrap(), 0, "{ops}");
-    }
-
-    /// A migrating pass that goes through clears the failure the last one
-    /// recorded.
-    #[tokio::test]
-    async fn a_migration_that_works_clears_the_last_error() {
-        use crate::keys::META_UUID;
-        let shared = Rc::new(RefCell::new(Shared::default()));
-        let mut s_old: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let mut s_new: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let mut old =
-            super::Store::open_bare(taskchampion::storage::inmemory::InMemoryStorage::new(), NY)
-                .await
-                .unwrap();
-        commit_legacy(
-            &mut old,
-            &[
-                (META_UUID, &legacy_meta()),
-                (Uuid::from_u128(1), &as_refs(&legacy_task("t"))),
-            ],
-        )
-        .await;
-        old.sync_with(&mut s_old, false).await.unwrap();
-        let mut new = mem_store_in(NY).await;
-        new.migration_error = Some("disk full".into());
-        new.sync_with(&mut s_new, false).await.unwrap();
-        let data = new.load_data(Uuid::from_u128(1)).await.unwrap().unwrap();
-        assert!(!has_legacy_key(&data));
-        assert_eq!(new.migration_error(), None);
-    }
-
-    async fn mem_store_in(
-        tz: chrono_tz::Tz,
-    ) -> super::Store<taskchampion::storage::inmemory::InMemoryStorage> {
-        mem_store(tz).await
-    }
-
-    /// Every property the operations of `uuid` touched, with the latest
-    /// timestamp of each.
-    async fn stamps<S: taskchampion::storage::Storage>(
-        replica: &mut taskchampion::Replica<S>,
-        uuid: Uuid,
-    ) -> std::collections::HashMap<String, chrono::DateTime<chrono::Utc>> {
-        let mut out = std::collections::HashMap::new();
-        for op in replica.get_task_operations(uuid).await.unwrap() {
-            if let Operation::Update {
-                property,
-                timestamp,
-                ..
-            } = op
-            {
-                out.insert(property, timestamp);
-            }
-        }
-        out
-    }
-
-    #[tokio::test]
-    async fn stale_replica_adopts_migrated_data() {
-        use crate::keys::META_UUID;
-        use crate::model::{ListKey, TaskId, TaskPatch, TaskStatus, When};
-        let shared = Rc::new(RefCell::new(Shared::default()));
-        let mut s_old: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let mut s_a: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let mut s_b: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let day = chrono::NaiveDate::from_ymd_opt;
-
-        // A 0.7 device's data, on the server.
-        let (t_details, t_date, t_star, t_rep, list) = (
-            Uuid::from_u128(1),
-            Uuid::from_u128(2),
-            Uuid::from_u128(3),
-            Uuid::from_u128(4),
-            Uuid::from_u128(5),
-        );
-        let base = |title: &str, extra: Vec<(&'static str, String)>| {
-            let mut v = legacy_task(title);
-            v.extend(extra);
-            v
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || SqliteStorage::new(tmp.path(), AccessMode::ReadWrite, true);
+        let mut a = super::Store::open(open().await.unwrap(), NY).await.unwrap();
+        a.create_list("Work").await.unwrap();
+        let new = |title: &str, parent| NewTask {
+            list: ListKey::Named("Work".into()),
+            parent,
+            title: title.into(),
+            details: "notes".into(),
+            when: Some(When::AllDay(day(20))),
+            deadline: Some(day(25)),
+            starred: true,
+            repeat: None,
+            nag: None,
+            priority: None,
+            tags: vec!["tag".into()],
         };
-        let p_details = base("details", vec![]);
-        let p_date = base("date", vec![]);
-        let p_star = base(
-            "star",
-            vec![
-                ("tag_starred", String::new()),
-                (crate::keys::legacy::STARRED_AT, "1700000100".into()),
-            ],
-        );
-        let p_rep = base(
-            "repeat",
-            vec![
-                (
-                    crate::keys::legacy::REPEAT,
-                    "FREQ=DAILY;INTERVAL=1;UNTIL=20270131;WKST=MO".into(),
-                ),
-                (crate::keys::legacy::REPEAT_COUNT, "2".into()),
-            ],
-        );
-        let p_list = [
-            ("status", crate::keys::STATUS_LIST.to_string()),
-            (crate::keys::legacy::KIND, "list".to_string()),
-            ("description", "Home".to_string()),
-            (crate::keys::legacy::ORDER, "a".to_string()),
+        let id = a.add_task(new("task", None)).await.unwrap();
+        a.add_task(new("subtask", Some(id))).await.unwrap();
+        a.sync_with(&mut sa, false).await.unwrap();
+        let before = a.index().clone();
+        let settings = records(&mut a).await[&META_UUID].clone();
+        assert_eq!(settings["velvet_schema"], "3");
+
+        let mut old = old_device().await;
+        old.sync_with(&mut sb, false).await.unwrap();
+        // What 0.7 writes for new notes, a star, a date, a deadline, a move and
+        // a repeat: keys of its own, which this version does not read.
+        let edit: &[(&str, &str)] = &[
+            ("prio.details", "0.7 notes"),
+            ("prio.starred_at", "1600000000"),
+            ("prio.allday", "2026-01-02"),
+            ("prio.deadline", "2026-01-03"),
+            ("prio.order", "z"),
+            ("prio.parent", "00000000-0000-0000-0000-000000000009"),
+            ("prio.repeat", "FREQ=DAILY"),
         ];
-        let mut old =
-            super::Store::open_bare(taskchampion::storage::inmemory::InMemoryStorage::new(), NY)
-                .await
-                .unwrap();
-        commit_legacy(
+        let own = Uuid::from_u128(9);
+        commit_07(
             &mut old,
-            &[
-                (META_UUID, &legacy_meta()),
-                (t_details, &as_refs(&p_details)),
-                (t_date, &as_refs(&p_date)),
-                (t_star, &as_refs(&p_star)),
-                (t_rep, &as_refs(&p_rep)),
-                (list, &as_refs(&p_list)),
-            ],
+            &[(id.0, edit), (META_UUID, SETTINGS_07), (own, TASK_07)],
         )
         .await;
-        old.sync_with(&mut s_old, false).await.unwrap();
+        old.sync_with(&mut sb, false).await.unwrap();
 
-        // B pulls that and goes offline, still schema 2 (a raw pull: no
-        // migration). B is in another zone, so its migration differs from A's
-        // in every date and repeat end: without the epoch stamp, B's later
-        // timestamps would beat A's edits to those properties.
-        let mut b = super::Store::open_bare(
-            taskchampion::storage::inmemory::InMemoryStorage::new(),
-            chrono_tz::Asia::Tokyo,
-        )
-        .await
-        .unwrap();
-        b.replica.sync(&mut s_b, false).await.unwrap();
-        b.refresh().await.unwrap();
-        assert_eq!(b.index().meta.schema, 2);
-
-        // A migrates, edits and syncs.
-        let mut a = mem_store_in(NY).await;
-        a.sync_with(&mut s_a, false).await.unwrap();
-        assert_eq!(a.index().meta.schema, 3);
-        a.update_task(
-            TaskId(t_details),
-            TaskPatch {
-                details: Some("edited on A".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        a.update_task(
-            TaskId(t_date),
-            TaskPatch {
-                when: Some(Some(When::AllDay(day(2026, 2, 2).unwrap()))),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        a.rename_list(&ListKey::Named("Home".into()), "Renamed on A")
-            .await
-            .unwrap();
-        a.update_task(
-            TaskId(t_star),
-            TaskPatch {
-                starred: Some(false),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        let successor = a
-            .complete(TaskId(t_rep))
-            .await
-            .unwrap()
-            .expect("a successor");
-        a.sync_with(&mut s_a, false).await.unwrap();
-
-        // B opens (schema 2: migrates its copy at the epoch) and syncs.
-        b.ensure_schema().await.unwrap();
-        b.refresh().await.unwrap();
-        for (uuid, data) in b.all_data().await.unwrap() {
-            if uuid == META_UUID {
-                continue;
+        assert!(a.sync_with(&mut sa, false).await.unwrap().changed);
+        let check = |index: &crate::index::Index| {
+            assert_eq!(index.meta, before.meta);
+            assert_eq!(index.lists, before.lists);
+            for (id, task) in &before.tasks {
+                assert_eq!(&index.tasks[id], task);
             }
-            assert!(!has_legacy_key(&data));
-        }
-        let t = stamps(&mut b.replica, t_details).await;
-        assert_eq!(t["velvet_details"], chrono::DateTime::UNIX_EPOCH);
-        b.sync_with(&mut s_b, false).await.unwrap();
-        a.sync_with(&mut s_a, false).await.unwrap();
-
-        for (who, s) in [("B", &mut b), ("A", &mut a)] {
-            let ix = s.index();
+            // The old device's own task comes as far as it is understood.
+            let theirs = &index.tasks[&TaskId(own)];
             assert_eq!(
-                ix.task(TaskId(t_details)).unwrap().details,
-                "edited on A",
-                "{who}"
+                (theirs.title.as_str(), theirs.details.as_str()),
+                ("from 0.7", "")
             );
-            assert_eq!(
-                ix.task(TaskId(t_date)).unwrap().when,
-                Some(When::AllDay(day(2026, 2, 2).unwrap())),
-                "{who}"
-            );
-            assert!(ix.lists.values().any(|l| l.name == "Renamed on A"), "{who}");
-            assert!(!ix.lists.values().any(|l| l.name == "Home"), "{who}");
-            assert!(
-                ix.task(TaskId(t_star)).unwrap().starred_at.is_none(),
-                "{who}"
-            );
-            // The completed instance stays completed and no longer repeats;
-            // exactly one open instance of the series remains.
-            let done = ix.task(TaskId(t_rep)).unwrap();
-            assert_eq!(done.status, TaskStatus::Completed, "{who}");
-            assert!(done.iter.is_none() && done.iter_type.is_none(), "{who}");
-            let open: Vec<_> = ix
-                .tasks
-                .values()
-                .filter(|t| t.title == "repeat" && t.status == TaskStatus::Open)
-                .collect();
-            assert_eq!(open.len(), 1, "{who}");
-            assert_eq!(open[0].id, successor);
-            let data = s.load_data(t_rep).await.unwrap().unwrap();
-            assert_ne!(data.get("status"), Some("iterative"), "{who}");
-            assert_eq!(data.get("status"), Some("completed"), "{who}");
-            assert!(!has_legacy_key(&data), "{who}");
-        }
-        // Both ended with the same records.
-        let mut ra = a.export_all().await.unwrap();
-        let mut rb = b.export_all().await.unwrap();
-        ra.sort_by_key(|(u, _)| *u);
-        rb.sort_by_key(|(u, _)| *u);
-        assert_eq!(ra, rb);
-    }
-
-    /// A 0.7 replica's unsynced edits to renamed keys survive when another
-    /// device migrated at the epoch first: B's own epoch pass stamps each new
-    /// key with the time of the 0.7 edit to its legacy twin, so it beats the
-    /// other device's epoch-stamped copy. A removal (an unstar) carries over
-    /// the same way.
-    #[tokio::test]
-    async fn stale_replica_keeps_its_unsynced_07_edits() {
-        use crate::keys::{META_UUID, legacy};
-        use crate::model::TaskId;
-        let shared = Rc::new(RefCell::new(Shared::default()));
-        let mut s_old: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let mut s_a: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let mut s_b: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let (t_details, t_star, t_kept) =
-            (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
-        let mut p_star = legacy_task("star");
-        p_star.push(("tag_starred", String::new()));
-        p_star.push((legacy::STARRED_AT, "1700000100".into()));
-        let mut old =
-            super::Store::open_bare(taskchampion::storage::inmemory::InMemoryStorage::new(), NY)
-                .await
-                .unwrap();
-        commit_legacy(
-            &mut old,
-            &[
-                (META_UUID, &legacy_meta()),
-                (t_details, &as_refs(&legacy_task("details"))),
-                (t_star, &as_refs(&p_star)),
-                (t_kept, &as_refs(&legacy_task("kept"))),
-            ],
-        )
-        .await;
-        old.sync_with(&mut s_old, false).await.unwrap();
-
-        // Two 0.7 replicas pull it. B then edits offline, as 0.7 writes.
-        let stale = || async {
-            super::Store::open_bare(taskchampion::storage::inmemory::InMemoryStorage::new(), NY)
-                .await
-                .unwrap()
+            assert_eq!(index.tasks.len(), before.tasks.len() + 1);
         };
-        let mut a = stale().await;
-        a.replica.sync(&mut s_a, false).await.unwrap();
-        let mut b = stale().await;
-        b.replica.sync(&mut s_b, false).await.unwrap();
-        let mut ops = vec![Operation::UndoPoint];
-        let mut d = b.load_data(t_details).await.unwrap().unwrap();
-        d.update(legacy::DETAILS, Some("edited on B".into()), &mut ops);
-        let mut s = b.load_data(t_star).await.unwrap().unwrap();
-        s.update("tag_starred", None, &mut ops);
-        s.update(legacy::STARRED_AT, None, &mut ops);
-        b.replica.commit_operations(ops).await.unwrap();
-        b.refresh().await.unwrap();
-        assert_eq!(b.index().meta.schema, 2);
-
-        // A upgrades first: it migrates at the epoch and syncs.
-        a.ensure_schema().await.unwrap();
-        a.refresh().await.unwrap();
-        a.sync_with(&mut s_a, false).await.unwrap();
-
-        // B upgrades, then both sync.
-        b.ensure_schema().await.unwrap();
-        b.refresh().await.unwrap();
-        b.sync_with(&mut s_b, false).await.unwrap();
-        a.sync_with(&mut s_a, false).await.unwrap();
-
-        for (who, s) in [("B", &mut b), ("A", &mut a)] {
-            let ix = s.index();
-            assert_eq!(
-                ix.task(TaskId(t_details)).unwrap().details,
-                "edited on B",
-                "{who}"
-            );
-            assert!(
-                ix.task(TaskId(t_star)).unwrap().starred_at.is_none(),
-                "{who}"
-            );
-            assert_eq!(ix.task(TaskId(t_kept)).unwrap().details, "notes", "{who}");
-            for uuid in [t_details, t_star, t_kept] {
-                let data = s.load_data(uuid).await.unwrap().unwrap();
-                assert!(!has_legacy_key(&data), "{who}");
+        check(a.index());
+        let now = records(&mut a).await[&META_UUID].clone();
+        for (key, value) in &settings {
+            if key != "modified" {
+                assert_eq!(&now[key], value, "{key}");
             }
         }
-        // What B didn't touch is still at the epoch. A replica without Velvet
-        // keeps the operations it pulls.
-        let mut raw =
-            taskchampion::Replica::new(taskchampion::storage::inmemory::InMemoryStorage::new());
-        raw.sync(&mut s_b, false).await.unwrap();
-        let t = stamps(&mut raw, t_kept).await;
-        assert_eq!(t["velvet_details"], chrono::DateTime::UNIX_EPOCH);
-        let mut ra = a.export_all().await.unwrap();
-        let mut rb = b.export_all().await.unwrap();
-        ra.sort_by_key(|(u, _)| *u);
-        rb.sort_by_key(|(u, _)| *u);
-        assert_eq!(ra, rb);
+        assert_eq!(now["prio.schema"], "2", "kept, and not understood");
+        drop(a);
+        let mut a = super::Store::open(open().await.unwrap(), NY).await.unwrap();
+        check(a.index());
+        a.sync_with(&mut sa, false).await.unwrap();
+        assert!(a.unsynced_operations().await.unwrap().is_empty());
+
+        // A new device.
+        let mut sn: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
+        let mut n = mem_store(NY).await;
+        n.sync_with(&mut sn, false).await.unwrap();
+        check(n.index());
     }
 
-    /// On a tie, TaskChampion's `SyncOp::transform` keeps the server's
-    /// operation (its first argument is the server's): two devices that both
-    /// migrate at the epoch settle on the server's copy, and equal values
-    /// conflict with nothing.
+    /// The old device's settings record can't take `velvet_schema` back to 2,
+    /// whichever of the two made the account's first.
     #[tokio::test]
-    async fn two_stale_replicas_migrating_at_the_epoch_agree() {
+    async fn old_settings_do_not_replace_the_current_ones() {
         use crate::keys::META_UUID;
-        let shared = Rc::new(RefCell::new(Shared::default()));
-        let mut s0: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let mut s1: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let mut s2: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
-        let mut old =
-            super::Store::open_bare(taskchampion::storage::inmemory::InMemoryStorage::new(), NY)
-                .await
-                .unwrap();
-        let p = legacy_task("x");
-        commit_legacy(
-            &mut old,
-            &[
-                (META_UUID, &legacy_meta()),
-                (Uuid::from_u128(1), &as_refs(&p)),
-            ],
-        )
-        .await;
-        old.sync_with(&mut s0, false).await.unwrap();
-        let mut stale = Vec::new();
-        for (tz, s) in [(NY, &mut s1), (chrono_tz::Asia::Tokyo, &mut s2)] {
-            let mut b = super::Store::open_bare(
-                taskchampion::storage::inmemory::InMemoryStorage::new(),
-                tz,
-            )
-            .await
-            .unwrap();
-            b.replica.sync(s, false).await.unwrap();
-            b.ensure_schema().await.unwrap();
-            stale.push(b);
+        for old_first in [false, true] {
+            let shared = Rc::new(RefCell::new(Shared::default()));
+            let mut sa: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
+            let mut sb: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
+            let mut a = mem_store(NY).await;
+            a.create_list("Work").await.unwrap();
+            let lists = a.index().lists.clone();
+            let mut old = old_device().await;
+            commit_07(&mut old, &[(META_UUID, SETTINGS_07)]).await;
+            if old_first {
+                old.sync_with(&mut sb, false).await.unwrap();
+                a.sync_with(&mut sa, false).await.unwrap();
+            } else {
+                a.sync_with(&mut sa, false).await.unwrap();
+                old.sync_with(&mut sb, false).await.unwrap();
+                a.sync_with(&mut sa, false).await.unwrap();
+            }
+            let mut n = mem_store(NY).await;
+            let mut sn: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
+            n.sync_with(&mut sn, false).await.unwrap();
+            for s in [&mut a, &mut n] {
+                assert_eq!(s.index().meta.schema, 3, "{old_first}");
+                assert_eq!(s.index().meta.my_tasks_name, None, "{old_first}");
+                assert_eq!(s.index().lists, lists, "{old_first}");
+                let meta = s.load_data(META_UUID).await.unwrap().unwrap();
+                assert_eq!(meta.get("velvet_schema"), Some("3"), "{old_first}");
+                s.ensure_writable().unwrap();
+            }
         }
-        // The scheduled instant differs by device (each uses its own midnight);
-        // the first to sync is adopted by the second.
-        stale[0].sync_with(&mut s1, false).await.unwrap();
-        stale[1].sync_with(&mut s2, false).await.unwrap();
-        stale[0].sync_with(&mut s1, false).await.unwrap();
-        let a = stale[0]
-            .load_data(Uuid::from_u128(1))
-            .await
-            .unwrap()
-            .unwrap();
-        let b = stale[1]
-            .load_data(Uuid::from_u128(1))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(a.get("scheduled"), b.get("scheduled"));
-        assert_eq!(a.get("velvet_allday"), Some("2026-01-20"));
-        assert!(!has_legacy_key(&a) && !has_legacy_key(&b));
     }
 
     #[tokio::test]

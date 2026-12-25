@@ -187,7 +187,7 @@ impl<S: Storage> Store<S> {
             let old = self.live_task(TaskId(uuid))?;
             self.put(&mut ops, &old, &rec).await?;
         }
-        // As after a migration: undo must not take these for a command.
+        // Undo must not take these for a command.
         ops.push(Operation::UndoPoint);
         self.commit(ops).await?;
         Ok(true)

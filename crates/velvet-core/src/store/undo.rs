@@ -292,7 +292,7 @@ impl<S: Storage> Store<S> {
     async fn remove_from_log(&mut self, ops: Operations) -> Result<bool> {
         // Without an undo point the operations are merely "everything since the
         // last sync", which includes setup such as creating the meta record.
-        // Only undo points (the one the migration leaves after its changes)
+        // Only undo points (such as the one after blanking old deleted tasks)
         // means nothing of the user's is left to undo.
         if !ops.iter().any(Operation::is_undo_point) || first_change(&ops).is_none() {
             return Ok(false);
