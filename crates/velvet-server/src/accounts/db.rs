@@ -505,6 +505,19 @@ fn use_invite(conn: &Connection, hash: &str, now_ms: i64) -> Result<()> {
     Ok(())
 }
 
+/// Deletes those of the sessions `ids` that are the account's, never
+/// `except`. Returns how many.
+fn delete_listed(conn: &Connection, account_id: i64, ids: &[i64], except: i64) -> Result<usize> {
+    let mut n = 0;
+    for &id in ids.iter().filter(|&&id| id != except) {
+        n += conn.execute(
+            "DELETE FROM sessions WHERE id = ?1 AND account_id = ?2",
+            params![id, account_id],
+        )?;
+    }
+    Ok(n)
+}
+
 /// Notes that `client`'s sync rows still have to be deleted
 /// ([`Db::add_pending_purge`]).
 fn insert_pending_purge(conn: &Connection, client: Uuid, reason: &str, now_ms: i64) -> Result<()> {
@@ -747,9 +760,70 @@ impl Db {
         .await
     }
 
-    pub async fn set_password(&self, id: i64, password_hash: &str) -> Result<bool> {
-        self.set_account(id, "password_hash", password_hash.to_string())
-            .await
+    /// A password change, in one transaction: sets the password and revokes
+    /// those of `ids` that are the account's, never `except`.
+    pub async fn change_password(
+        &self,
+        id: i64,
+        password_hash: &str,
+        ids: &[i64],
+        except: i64,
+    ) -> Result<()> {
+        let phc = password_hash.to_string();
+        let ids = ids.to_vec();
+        self.run(move |conn| {
+            let tx = conn.transaction()?;
+            tx.execute(
+                "UPDATE accounts SET password_hash = ?2 WHERE id = ?1",
+                params![id, phc],
+            )?;
+            delete_listed(&tx, id, &ids, except)?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// A password reset, in one transaction: uses the reset link up, sets the
+    /// password, confirms the address, revokes every session and uses up the
+    /// account's other links. `false`, with nothing changed, if the link is
+    /// unknown, used or expired.
+    pub async fn reset_password(
+        &self,
+        token: &str,
+        password_hash: &str,
+        now_ms: i64,
+    ) -> Result<bool> {
+        let hash = hash_token(token);
+        let phc = password_hash.to_string();
+        self.run(move |conn| {
+            let tx = conn.transaction()?;
+            let account: Option<i64> = tx
+                .query_row(
+                    "UPDATE email_tokens SET used_ms = ?2
+                     WHERE token_hash = ?1 AND purpose = 'reset' AND used_ms IS NULL
+                         AND expires_ms > ?2
+                     RETURNING account_id",
+                    params![hash, now_ms],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(account) = account else {
+                return Ok(false);
+            };
+            tx.execute(
+                "UPDATE accounts SET password_hash = ?2, email_verified = 1 WHERE id = ?1",
+                params![account, phc],
+            )?;
+            tx.execute("DELETE FROM sessions WHERE account_id = ?1", [account])?;
+            tx.execute(
+                "UPDATE email_tokens SET used_ms = ?2 WHERE account_id = ?1 AND used_ms IS NULL",
+                params![account, now_ms],
+            )?;
+            tx.commit()?;
+            Ok(true)
+        })
+        .await
     }
 
     pub async fn set_verified(&self, id: i64, verified: bool) -> Result<bool> {
@@ -1074,30 +1148,13 @@ impl Db {
             .await
     }
 
-    /// Revokes all the account's sessions but `except`. Returns how many.
-    pub async fn revoke_sessions(&self, account_id: i64, except: Option<i64>) -> Result<usize> {
-        self.run(move |conn| {
-            Ok(conn.execute(
-                "DELETE FROM sessions WHERE account_id = ?1 AND id IS NOT ?2",
-                params![account_id, except],
-            )?)
-        })
-        .await
-    }
-
     /// Revokes those of `ids` that are the account's, never `except`.
     /// Returns how many.
     pub async fn revoke_listed(&self, account_id: i64, ids: &[i64], except: i64) -> Result<usize> {
         let ids = ids.to_vec();
         self.run(move |conn| {
             let tx = conn.transaction()?;
-            let mut n = 0;
-            for id in ids.into_iter().filter(|&id| id != except) {
-                n += tx.execute(
-                    "DELETE FROM sessions WHERE id = ?1 AND account_id = ?2",
-                    params![id, account_id],
-                )?;
-            }
+            let n = delete_listed(&tx, account_id, &ids, except)?;
             tx.commit()?;
             Ok(n)
         })
@@ -1193,13 +1250,20 @@ impl Db {
         .await
     }
 
-    /// Marks every unused email token of the account used. Returns how many.
-    pub async fn use_email_tokens(&self, account_id: i64, now_ms: i64) -> Result<usize> {
+    /// The account a reset link belongs to, if the link is unused and hasn't
+    /// expired. Doesn't use it up.
+    pub async fn reset_token_account(&self, token: &str, now_ms: i64) -> Result<Option<i64>> {
+        let hash = hash_token(token);
         self.run(move |conn| {
-            Ok(conn.execute(
-                "UPDATE email_tokens SET used_ms = ?2 WHERE account_id = ?1 AND used_ms IS NULL",
-                params![account_id, now_ms],
-            )?)
+            Ok(conn
+                .query_row(
+                    "SELECT account_id FROM email_tokens
+                     WHERE token_hash = ?1 AND purpose = 'reset' AND used_ms IS NULL
+                         AND expires_ms > ?2",
+                    params![hash, now_ms],
+                    |r| r.get(0),
+                )
+                .optional()?)
         })
         .await
     }
@@ -1548,7 +1612,9 @@ mod tests {
         );
         assert_eq!(db.account_by_client_id(client(2)).await.unwrap(), None);
 
-        assert!(db.set_password(a.id, "$argon2id$new").await.unwrap());
+        db.change_password(a.id, "$argon2id$new", &[], 0)
+            .await
+            .unwrap();
         assert!(db.set_verified(a.id, true).await.unwrap());
         assert!(db.set_disabled(a.id, true).await.unwrap());
         let b = db.account_by_id(a.id).await.unwrap().unwrap();
@@ -1885,16 +1951,22 @@ mod tests {
             .collect();
         assert_eq!(left, vec![ids[2], ids[3]]);
 
-        assert_eq!(db.revoke_sessions(a.id, Some(ids[3])).await.unwrap(), 1);
-        let left: Vec<i64> = db
-            .sessions(a.id)
-            .await
-            .unwrap()
-            .iter()
-            .map(|s| s.id)
-            .collect();
-        assert_eq!(left, vec![ids[3]]);
-        assert_eq!(db.revoke_sessions(a.id, None).await.unwrap(), 1);
+        // A reset revokes them all, and only this account's. It needs a live
+        // reset link.
+        let link = |purpose| db.create_email_token(a.id, purpose, NOW + MIN, NOW);
+        let (_, verify) = link(EmailPurpose::Verify).await.unwrap();
+        let (_, reset) = link(EmailPurpose::Reset).await.unwrap();
+        for (token, now) in [(&verify, NOW), (&reset, NOW + MIN)] {
+            assert_eq!(db.reset_token_account(token, now).await.unwrap(), None);
+            assert!(!db.reset_password(token, "new", now).await.unwrap());
+        }
+        assert_eq!(db.sessions(a.id).await.unwrap().len(), 2);
+        assert_eq!(
+            db.reset_token_account(&reset, NOW).await.unwrap(),
+            Some(a.id)
+        );
+        assert!(db.reset_password(&reset, "new", NOW).await.unwrap());
+        assert!(!db.reset_password(&reset, "newer", NOW).await.unwrap());
         assert!(db.sessions(a.id).await.unwrap().is_empty());
         assert!(
             db.session_by_token(&other_token, NOW)
@@ -2079,12 +2151,10 @@ mod tests {
         let db = Db::in_memory().unwrap();
         let a = account(&db, "ana@example.com", 1).await;
         let (rotating, _) = device(&db, a.id).await;
-        let (other, _) = device(&db, a.id).await;
         db.begin_rotation(a.id, client(10), rotating.id, NOW)
             .await
             .unwrap();
-        db.revoke_sessions(a.id, Some(other.id)).await.unwrap();
-        db.revoke_sessions(a.id, None).await.unwrap();
+        db.revoke_session(rotating.id).await.unwrap();
         assert_eq!(
             db.commit_rotation(a.id, rotating.id, NOW).await.unwrap(),
             None

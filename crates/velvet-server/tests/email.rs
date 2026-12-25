@@ -688,6 +688,92 @@ async fn an_account_with_a_longer_address_still_signs_in_and_resets() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_busy_server_does_not_use_up_the_reset_link() {
+    let s = TestServer::start(|c| c.limits.permit_wait = Duration::from_millis(200)).await;
+    let id = account(&s, "ana@example.com", true).await;
+    let (_, link) =
+        s.db.create_email_token(id, EmailPurpose::Reset, now_ms() + 60_000, now_ms())
+            .await
+            .unwrap();
+    s.service
+        .hold_hash_permit(Duration::from_millis(1500))
+        .await;
+    let busy = reset_confirm(&s, &link, NEW_PASSWORD).await;
+    assert_eq!((busy.status, busy.error()), (503, "busy"));
+
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    let retry = reset_confirm(&s, &link, NEW_PASSWORD).await;
+    assert_eq!(retry.status, 204, "{}", retry.body);
+    assert_eq!(login(&s, "ana@example.com", NEW_PASSWORD).await.status, 200);
+}
+
+/// An account with two sessions on a server whose database refuses to delete
+/// sessions, as if the server stopped at that point. Returns a connection to
+/// it (`DROP TRIGGER stop` lifts that), the account's id and the first
+/// session's token.
+async fn unable_to_sign_out(s: &TestServer, dir: &Path) -> (rusqlite::Connection, i64, String) {
+    let token = token_of(&signup(s, "ana@example.com").await);
+    assert_eq!(login(s, "ana@example.com", PASSWORD).await.status, 200);
+    let account = s.db.account_by_email("ana@example.com").await;
+    let con = rusqlite::Connection::open(dir.join(DB_FILE)).unwrap();
+    con.execute_batch(
+        "CREATE TRIGGER stop BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'stop'); END",
+    )
+    .unwrap();
+    (con, account.unwrap().unwrap().id, token)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reset_that_cannot_sign_out_changes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let m = mailing_with(Some(dir.path()), false, false).await;
+    let s = &m.server;
+    let (con, id, _) = unable_to_sign_out(s, dir.path()).await;
+    let (_, link) =
+        s.db.create_email_token(id, EmailPurpose::Reset, now_ms() + 60_000, now_ms())
+            .await
+            .unwrap();
+
+    assert_eq!(reset_confirm(s, &link, NEW_PASSWORD).await.status, 500);
+    let after = s.db.account_by_id(id).await.unwrap().unwrap();
+    assert!(!after.email_verified);
+    assert_eq!(login(s, "ana@example.com", PASSWORD).await.status, 200);
+
+    // The link still works.
+    con.execute_batch("DROP TRIGGER stop").unwrap();
+    assert_eq!(reset_confirm(s, &link, NEW_PASSWORD).await.status, 204);
+    assert!(s.db.sessions(id).await.unwrap().is_empty());
+    assert_eq!(login(s, "ana@example.com", NEW_PASSWORD).await.status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_change_that_cannot_sign_out_changes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let m = mailing_with(Some(dir.path()), false, false).await;
+    let s = &m.server;
+    let (con, id, token) = unable_to_sign_out(s, dir.path()).await;
+    let ids: Vec<i64> =
+        s.db.sessions(id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|s| s.id)
+            .collect();
+    let body = json!({ "password": PASSWORD, "new_password": NEW_PASSWORD, "revoke": ids });
+
+    let r = post(s, "password", Some(&token), body.clone()).await;
+    assert_eq!(r.status, 500, "{}", r.body);
+    assert_eq!(login(s, "ana@example.com", PASSWORD).await.status, 200);
+
+    con.execute_batch("DROP TRIGGER stop").unwrap();
+    let r = post(s, "password", Some(&token), body).await;
+    assert_eq!(r.status, 204, "{}", r.body);
+    // The caller and the sign-in above, which wasn't listed.
+    assert_eq!(s.db.sessions(id).await.unwrap().len(), 2);
+    assert_eq!(login(s, "ana@example.com", NEW_PASSWORD).await.status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn reset_link_works_once_and_revokes_sessions() {
     let m = mailing(true, false).await;
     let s = &m.server;

@@ -33,6 +33,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
+use tokio::sync::OwnedRwLockReadGuard;
 use tracing::error;
 use uuid::Uuid;
 
@@ -786,10 +787,9 @@ async fn password(State(state): State<Arc<AppState>>, req: Request) -> ApiResult
     )
     .await?;
     let notice = Notice::prepare(&state, ids).await;
-    state.db.set_password(caller.account.id, &phc).await?;
     state
         .db
-        .revoke_listed(caller.account.id, &body.revoke, caller.session.id)
+        .change_password(caller.account.id, &phc, &body.revoke, caller.session.id)
         .await?;
     notice.send(&state);
     no_content()
@@ -819,16 +819,17 @@ fn token_invalid() -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, "token_invalid")
 }
 
-/// Marks the account's address confirmed, holding its client id's lock
-/// shared (not across Argon2), so the sweeper's exclusive section can't
-/// interleave.
-async fn confirm_address(state: &AppState, account_id: i64) -> Result<(), ApiError> {
-    let _writes = match state.db.account_by_id(account_id).await? {
+/// The account's client id's lock, shared: hold it while confirming the
+/// address (not across Argon2), so the sweeper's exclusive section can't
+/// interleave. `None` if the account is gone.
+async fn confirm_lock(
+    state: &AppState,
+    account_id: i64,
+) -> Result<Option<OwnedRwLockReadGuard<()>>, ApiError> {
+    Ok(match state.db.account_by_id(account_id).await? {
         Some(account) => Some(state.sync_writes.write_for(account.client_id).await),
         None => None,
-    };
-    state.db.set_verified(account_id, true).await?;
-    Ok(())
+    })
 }
 
 /// `POST verify {token}`: the verification link confirms the address.
@@ -839,7 +840,8 @@ async fn verify_email(State(state): State<Arc<AppState>>, body: Body) -> ApiResu
         .take_email_token(&body.token, EmailPurpose::Verify, state.now_ms())
         .await?
         .ok_or_else(token_invalid)?;
-    confirm_address(&state, taken.account_id).await?;
+    let _writes = confirm_lock(&state, taken.account_id).await?;
+    state.db.set_verified(taken.account_id, true).await?;
     no_content()
 }
 
@@ -912,27 +914,29 @@ struct ResetBody {
 
 /// `POST reset/confirm {token, new_password}`: sets the password, confirms
 /// the address, revokes every session of the account and uses up its other
-/// email links (a second reset link, an operator's set-password link).
+/// email links (a second reset link, an operator's set-password link), all in
+/// one step. A failed try, `503 busy` included, leaves the link usable.
 async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
     let body: ResetBody = read_json(body).await?;
-    // Checked first, so a refused password doesn't use the link up.
     password_rules(&state, &body.new_password)?;
-    let taken = state
+    // Before hashing, so an invalid link stays cheap.
+    let account = state
         .db
-        .take_email_token(&body.token, EmailPurpose::Reset, state.now_ms())
+        .reset_token_account(&body.token, state.now_ms())
         .await?
         .ok_or_else(token_invalid)?;
     let phc = hash(&state, body.new_password).await?;
-    let ids = session_ids(&state, taken.account_id, 0, None).await?;
+    let _writes = confirm_lock(&state, account).await?;
+    let ids = session_ids(&state, account, 0, None).await?;
     let notice = Notice::prepare(&state, ids).await;
-    state.db.set_password(taken.account_id, &phc).await?;
-    confirm_address(&state, taken.account_id).await?;
-    state.db.revoke_sessions(taken.account_id, None).await?;
-    notice.send(&state);
-    state
+    if !state
         .db
-        .use_email_tokens(taken.account_id, state.now_ms())
-        .await?;
+        .reset_password(&body.token, &phc, state.now_ms())
+        .await?
+    {
+        return Err(token_invalid());
+    }
+    notice.send(&state);
     no_content()
 }
 

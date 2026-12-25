@@ -131,12 +131,12 @@ device, or a new `rotate/begin`, clears what it left.
 | `GET sessions`         | `account:read`    | The account's sessions (devices and tokens). |
 | `DELETE sessions/<id>` | session           | Revokes a session: the caller's own, or another with `devices:write`. `204`. |
 | `POST tokens`          | `tokens:write`    | `{name, scopes, expires_days?, expires_ms?}` (30 or 90 days, or a time) → `201 {token, id}`: an agent token. `400 name_invalid`. |
-| `POST password`        | device + password | `{password, new_password, revoke?}` (session ids) → `204`. |
+| `POST password`        | device + password | `{password, new_password, revoke?}` (session ids) → `204`: sets the password and revokes those sessions, all or nothing. |
 | `POST password/check`  | device + password | `{password}` → `204`: checks the password, nothing else. |
 | `POST verify`          | none              | `{token}` from a verification link → `204`. `400 token_invalid`. |
 | `POST verify/resend`   | session           | A new verification link if the address is still unconfirmed: `202`. |
 | `POST reset/request`   | none              | `{email}` → `202`, whether or not the address has an account; with SMTP, a confirmed address gets a reset link. `429 rate_limited` past `RATE_LOGIN_IP_PER_MIN` requests from one IP. |
-| `POST reset/confirm`   | none              | `{token, new_password}` → `204`: sets the password, confirms the address, revokes every session, and uses up the account's other email links. |
+| `POST reset/confirm`   | none              | `{token, new_password}` → `204`: sets the password, confirms the address, revokes every session, and uses up the account's other email links, all or nothing. The link stays usable after an error such as `503 busy`. |
 | `POST pair`            | `pair`            | `201 {grant, expires_ms}`: a single-use pairing code. The code gives a full device session that never expires, even from an agent token that does: grant `pair` only to what you'd trust as a device. |
 | `POST pair/redeem`     | none              | `{grant, device_name}` → a device session, as `login` gives. `400 grant_invalid`, `400 name_invalid`. |
 | `POST rotate/begin`    | device + password | `{password}` → `{pending_client_id}`: starts a key rotation; the old id is write-blocked. |
