@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 
 use common::{TestServer, WEB_URL, add_version, now_ms};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 use uuid::Uuid;
 use velvet_server::accounts::db::EmailPurpose;
 use velvet_server::mail::{Mail, MemoryMailer};
-use velvet_server::{Config, ManualClock, SignupMode, VelvetServer};
+use velvet_server::{Config, DB_FILE, ManualClock, SignupMode, VelvetServer};
 
 const PASSWORD: &str = "correct horse";
 const NEW_PASSWORD: &str = "battery staple";
@@ -638,6 +639,52 @@ async fn reset_request_is_202_for_unknown_unverified_and_verified() {
         assert_eq!(reset_request(s, "verified@example.com").await.status, 202);
     }
     assert_eq!(m.sent().await.len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_requests_are_limited_per_ip() {
+    let m = mailing(true, true).await;
+    let s = &m.server;
+    for n in 0..30 {
+        let r = reset_request(s, &format!("nobody{n}@example.com")).await;
+        assert_eq!(r.status, 202, "{n}: {}", r.body);
+    }
+    let r = reset_request(s, "somebody@example.com").await;
+    assert_eq!((r.status, r.error()), (429, "rate_limited"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_over_254_bytes_cannot_sign_up() {
+    let m = mailing(true, true).await;
+    let s = &m.server;
+    let address = |len: usize| format!("{}@example.com", "a".repeat(len - "@example.com".len()));
+    let r = signup(s, &address(255)).await;
+    assert_eq!((r.status, r.error()), (400, "email_invalid"));
+    assert_eq!(reset_request(s, &address(300)).await.status, 202);
+    assert!(m.sent().await.is_empty());
+    assert_eq!(signup(s, &address(254)).await.status, 201);
+}
+
+/// Accounts made before the length limit keep working.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_with_a_longer_address_still_signs_in_and_resets() {
+    let dir = TempDir::new().unwrap();
+    let m = mailing_with(Some(dir.path()), true, true).await;
+    let s = &m.server;
+    let id = account(s, "ana@example.com", true).await;
+    let long = format!("{}@example.com", "a".repeat(300));
+    rusqlite::Connection::open(dir.path().join(DB_FILE))
+        .unwrap()
+        .execute(
+            "UPDATE accounts SET email = ?2 WHERE id = ?1",
+            rusqlite::params![id, long],
+        )
+        .unwrap();
+
+    assert_eq!(reset_request(s, &long).await.status, 202);
+    let link = m.token_mailed(&long, RESET_SUBJECT).await;
+    assert_eq!(reset_confirm(s, &link, NEW_PASSWORD).await.status, 204);
+    assert_eq!(login(s, &long, NEW_PASSWORD).await.status, 200);
 }
 
 #[tokio::test(flavor = "multi_thread")]

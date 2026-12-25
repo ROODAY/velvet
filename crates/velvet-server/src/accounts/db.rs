@@ -19,7 +19,7 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavio
 use uuid::Uuid;
 
 use super::scopes::Scopes;
-use super::secret::{hash_token, new_token, normalize_email};
+use super::secret::{hash_token, new_token, normalize_email, normalize_new_email};
 
 /// The schema this build creates and understands.
 pub const SCHEMA_VERSION: i64 = 5;
@@ -328,7 +328,7 @@ pub struct Rotation {
 pub enum DbError {
     /// An account already has this email address.
     EmailTaken,
-    /// Not an email address ([`normalize_email`]).
+    /// Not an email address, or too long ([`normalize_new_email`]).
     EmailInvalid,
     /// The invite is missing, used or expired.
     InviteInvalid,
@@ -654,7 +654,7 @@ impl Db {
         client_id: Uuid,
         now_ms: i64,
     ) -> Result<Account> {
-        let email = normalize_email(email).map_err(|_| DbError::EmailInvalid)?;
+        let email = normalize_new_email(email).map_err(|_| DbError::EmailInvalid)?;
         let password_hash = password_hash.to_string();
         self.run(move |conn| insert_account(conn, email, password_hash, client_id, now_ms))
             .await
@@ -671,7 +671,7 @@ impl Db {
         client_id: Uuid,
         now_ms: i64,
     ) -> Result<Account> {
-        let email = normalize_email(email).map_err(|_| DbError::EmailInvalid)?;
+        let email = normalize_new_email(email).map_err(|_| DbError::EmailInvalid)?;
         let password_hash = password_hash.to_string();
         let hash = hash_token(code);
         self.run(move |conn| {

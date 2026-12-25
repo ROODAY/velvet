@@ -122,7 +122,8 @@ pub struct Limits {
     pub unconfirmed: Duration,
     /// `RATE_LOGIN_PER_MIN` [10]: logins per (IP, email) per minute.
     pub rate_login_per_min: u32,
-    /// `RATE_LOGIN_IP_PER_MIN` [30]: logins per IP per minute.
+    /// `RATE_LOGIN_IP_PER_MIN` [30]: logins per IP per minute, and as many
+    /// reset requests.
     pub rate_login_ip_per_min: u32,
     /// `RATE_SIGNUP_PER_HOUR` [5]: signups per IP per hour.
     pub rate_signup_per_hour: u32,

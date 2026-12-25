@@ -39,7 +39,8 @@ use uuid::Uuid;
 use super::db::{Account, DbError, EmailPurpose, Lookup, Session, SessionKind};
 use super::scopes::Scopes;
 use super::secret::{
-    check_name, check_password_rules, hash_password, normalize_email, verify_password,
+    MAX_EMAIL_BYTES, check_name, check_password_rules, hash_password, normalize_email,
+    normalize_new_email, verify_password,
 };
 use super::{pairing, rotation};
 use crate::config::SignupMode;
@@ -479,7 +480,8 @@ async fn signup(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let per_hour = state.cfg.limits.rate_signup_per_hour;
     limit(&state, &format!("signup:{ip}"), per_hour, HOUR)?;
     let body: SignupBody = read_json(body).await?;
-    normalize_email(&body.email).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))?;
+    normalize_new_email(&body.email)
+        .map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))?;
     password_rules(&state, &body.password)?;
     let device_name = check_name(&body.device_name)?;
     // In invite mode the invite is used up in the same transaction as the
@@ -586,7 +588,11 @@ async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let body: LoginBody = read_json(body).await?;
     let device_name = check_name(&body.device_name)?;
     let limits = &state.cfg.limits;
-    let email = normalize_email(&body.email).unwrap_or_else(|_| body.email.trim().to_lowercase());
+    // The limiter keeps its keys, so text of any length must not become one.
+    let email = normalize_email(&body.email)
+        .ok()
+        .filter(|email| email.len() <= MAX_EMAIL_BYTES)
+        .unwrap_or_else(|| "invalid".to_string());
     limit(
         &state,
         &format!("login-ip:{ip}"),
@@ -860,28 +866,31 @@ struct EmailOnly {
     email: String,
 }
 
-/// `POST reset/request {email}`: always `202`. With SMTP, a verified
-/// address gets a reset link, at most `RATE_RESET_PER_HOUR` an hour.
-async fn reset_request(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
+/// `POST reset/request {email}`: `202` whether or not the address has an
+/// account, or `429` past `RATE_LOGIN_IP_PER_MIN` from one IP. With SMTP, a
+/// verified address gets a reset link, at most `RATE_RESET_PER_HOUR` an hour.
+async fn reset_request(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let (parts, body) = req.into_parts();
+    let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
+    let per_min = state.cfg.limits.rate_login_ip_per_min;
+    limit(&state, &format!("reset-ip:{ip}"), per_min, MINUTE)?;
     let body: EmailOnly = read_json(body).await?;
     let accepted = Ok(StatusCode::ACCEPTED.into_response());
     if state.mailer.is_none() {
         return accepted;
     }
-    let Ok(email) = normalize_email(&body.email) else {
-        return accepted;
-    };
-    let per_hour = state.cfg.limits.rate_reset_per_hour;
-    if !state
-        .limiter
-        .check(&format!("reset:{email}"), per_hour, HOUR)
-    {
-        return accepted;
-    }
-    let Some(account) = state.db.account_by_email(&email).await? else {
+    let Some(account) = state.db.account_by_email(&body.email).await? else {
         return accepted;
     };
     if !account.email_verified {
+        return accepted;
+    }
+    // Keyed by account, so an address without one takes no memory.
+    let per_hour = state.cfg.limits.rate_reset_per_hour;
+    if !state
+        .limiter
+        .check(&format!("reset:{}", account.id), per_hour, HOUR)
+    {
         return accepted;
     }
     let now = state.now_ms();
