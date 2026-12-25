@@ -45,11 +45,17 @@ export function Email() {
   return <a href="mailto:contact@porple.software">contact@porple.software</a>;
 }
 
-/** Who we are and how to reach us, at the end of each policy. */
+/** Who we are and how to reach us, at the end of each policy and on Support. */
 export function Contact() {
   return (
     <p>
-      Porple LLC, Washington, USA. <Email />
+      Porple LLC
+      <br />
+      522 West Riverside Avenue, Suite 11144, Spokane, WA 99201, USA
+      <br />
+      <Email />
+      <br />
+      <a href="tel:+12062011750">+1 206 201 1750</a>
     </p>
   );
 }

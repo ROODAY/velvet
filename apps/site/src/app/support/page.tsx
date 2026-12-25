@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Article, Email } from "@/components/Article";
+import { Article, Contact, Email } from "@/components/Article";
 import { links } from "@/links";
 
 export const metadata: Metadata = {
@@ -50,6 +50,9 @@ export default function Support() {
       <p>
         Email us, or <a href={links.issues}>open an issue on GitHub</a>.
       </p>
+
+      <h2>Contact</h2>
+      <Contact />
     </Article>
   );
 }
