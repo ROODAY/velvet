@@ -1,5 +1,9 @@
 # Upgrading from Prio to Velvet
 
+**Use Velvet 0.14.0 for every step here.** Later versions can't read Prio 0.7's
+data: they refuse to open it and leave it as it is. Update past 0.14.0 once
+every device shows your tasks.
+
 Prio is now called Velvet. This is the order to move an existing install.
 Nothing here needs your encryption key typed anywhere new: devices that already
 have it keep it, and new devices get it through a setup code from a device that

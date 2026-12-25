@@ -72,46 +72,8 @@ pub const LIST_DESCRIPTION_PREFIX: &str = "Velvet list: ";
 /// The description of the settings record.
 pub const SETTINGS_DESCRIPTION: &str = "Velvet settings";
 
-/// The schema 2 key names, from before the rename. Only the migration reads them.
-pub(crate) mod legacy {
-    pub const DETAILS: &str = "prio.details";
-    pub const PARENT: &str = "prio.parent";
-    pub const ORDER: &str = "prio.order";
-    pub const DEADLINE: &str = "prio.deadline";
-    pub const ALLDAY: &str = "prio.allday";
-    pub const STARRED_AT: &str = "prio.starred_at";
-    pub const PREV: &str = "prio.prev";
-    pub const AUTO_DELETED: &str = "prio.auto_deleted";
-    pub const COMPLETED_WITH: &str = "prio.completed_with";
-    pub const REPEAT: &str = "prio.repeat";
-    pub const REPEAT_COUNT: &str = "prio.repeat_count";
-    pub const SORT: &str = "prio.sort";
-    pub const SCHEMA: &str = "prio.schema";
-    pub const MY_TASKS_NAME: &str = "prio.my_tasks_name";
-    pub const GOOGLE_ID: &str = "prio.google_id";
-    pub const KIND: &str = "prio.kind";
-    pub const KIND_META: &str = "meta";
-
-    /// Every legacy key. A record holding any of them has not been migrated yet.
-    pub const ALL: [&str; 16] = [
-        DETAILS,
-        PARENT,
-        ORDER,
-        DEADLINE,
-        ALLDAY,
-        STARRED_AT,
-        PREV,
-        AUTO_DELETED,
-        COMPLETED_WITH,
-        REPEAT,
-        REPEAT_COUNT,
-        SORT,
-        SCHEMA,
-        MY_TASKS_NAME,
-        GOOGLE_ID,
-        KIND,
-    ];
-}
+/// Where Velvet 0.7 kept its schema (2), to refuse its settings.
+pub(crate) const SCHEMA_2: &str = "prio.schema";
 
 pub const STATUS_LIST: &str = "prio-list";
 pub const STATUS_META: &str = "prio-meta";
@@ -592,8 +554,8 @@ mod tests {
     }
 
     /// The day key still wins where the timestamp is not this device's
-    /// midnight: a date written at midnight in another zone, and schema 2's
-    /// noon (read before the migration moves it).
+    /// midnight: a date written at midnight in another zone, and the noon that
+    /// schema 2 wrote.
     #[test]
     fn day_key_still_wins_off_local_midnight() {
         let tokyo = local_ts(TOKYO, 2099, 1, 6, 0, 0, 0);
