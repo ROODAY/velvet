@@ -655,7 +655,7 @@ void main() {
         fails,
       );
       expect(
-        await f.signIn.continueWith(SignInChoice.join(JoinModeDto.keepLocal)),
+        await f.signIn.continueWith(SignInChoice.join(JoinModeDto.merge)),
         done0,
       );
     });

@@ -356,7 +356,6 @@ class JoinCheckDto {
 
 enum JoinModeDto {
   merge,
-  keepLocal,
   keepRemote,
 
   /// Same tasks, new history (after a key rotation): see `JoinMode::Rejoin`.

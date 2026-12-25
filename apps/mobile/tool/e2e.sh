@@ -787,7 +787,7 @@ case "$SCENARIO" in
     echo "create_join_local_modes: create ok"
     PHONE_EMAIL=
     # The others: each against its own account, seeded by the CLI beforehand.
-    for mode in merge keep_local keep_remote local; do
+    for mode in merge keep_remote local; do
       new_account
       cli add "CLI one" > /dev/null
       cli add "CLI two" > /dev/null
@@ -802,9 +802,6 @@ case "$SCENARIO" in
           for t in "CLI one" "CLI two" "Phone local"; do
             grep -q "$t" <<< "$out" || fail "merge: '$t' missing on the server"
           done ;;
-        keep_local)
-          grep -q "Phone local" <<< "$out" || fail "keep_local: 'Phone local' missing"
-          ! grep -q "CLI one" <<< "$out" || fail "keep_local: the old tasks are still on the server" ;;
         keep_remote)
           grep -q "CLI one" <<< "$out" && grep -q "CLI two" <<< "$out" ||
             fail "keep_remote: the server's tasks changed"

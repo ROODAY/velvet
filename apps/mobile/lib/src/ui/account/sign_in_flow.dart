@@ -51,12 +51,6 @@ class JoinOption {
 /// The join choices, the web's `CHOICES`.
 const joinOptions = [
   JoinOption(JoinModeDto.merge, 'Merge', mergeHelp),
-  JoinOption(
-    JoinModeDto.keepLocal,
-    "Keep this device's tasks",
-    "Replace the tasks on the server with this device's. Your other devices "
-        'will lose their tasks the next time they sync.',
-  ),
   JoinOption(JoinModeDto.keepRemote, "Keep the server's tasks", keepServerHelp),
 ];
 
@@ -82,38 +76,6 @@ String signInErrorText(Object e) {
   ).firstMatch(m)?.group(1);
   if (code != null) return "That isn't a valid pairing code ($code).";
   return errorSentence(e);
-}
-
-/// The confirmation before "Keep this device's tasks".
-class ReplaceServerDialog extends StatelessWidget {
-  const ReplaceServerDialog({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: const Text('Replace the tasks on the server?'),
-      content: const Text(
-        'The tasks on the server will be removed and replaced with this '
-        "device's. Your other devices will lose their tasks the next time "
-        'they sync.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: scheme.error,
-            foregroundColor: scheme.onError,
-          ),
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text('Replace server tasks'),
-        ),
-      ],
-    );
-  }
 }
 
 /// The whole flow as a page: the form [start] names, then the steps.
@@ -962,18 +924,6 @@ class _QuestionStepState extends State<_QuestionStep> {
     ...joinOptions,
   ];
 
-  Future<void> _continue() async {
-    final choice = _choice;
-    if (choice == JoinModeDto.keepLocal) {
-      final sure = await showDialog<bool>(
-        context: context,
-        builder: (_) => const ReplaceServerDialog(),
-      );
-      if (sure != true || !mounted) return;
-    }
-    widget.onChoose(choice);
-  }
-
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -1005,15 +955,12 @@ class _QuestionStepState extends State<_QuestionStep> {
           ),
         ),
         ...widget.feedback(
-          _choice == JoinModeDto.keepLocal
-              ? "Uploading this device's tasks… This can take a few seconds "
-                    'for a large account.'
-              : 'Downloading your tasks… This can take a few seconds for a '
-                    'large account.',
+          'Downloading your tasks… This can take a few seconds for a large '
+          'account.',
         ),
         widget.buttons(
           FilledButton(
-            onPressed: widget.busy ? null : _continue,
+            onPressed: widget.busy ? null : () => widget.onChoose(_choice),
             child: const Text('Continue'),
           ),
           back: 'Cancel',
