@@ -126,7 +126,7 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST signup`          | none              | `{email, password, device_name, invite?}` → `201 {token, client_id, key_format}`. `403 signup_closed`, `403 invite_invalid`, `400 name_invalid`, `400 email_invalid` (also for an address over 254 bytes). An invite is used up by the signup it creates, or by a decoy; a `409 email_taken` leaves it unused. |
 | `POST login`           | none              | `{email, password, device_name}` → `{token, client_id, key_format}`. `401 wrong_credentials`, `400 name_invalid`. |
 | `POST logout`          | session           | Revokes the calling session: `204`. Its live connections are told to sync, then closed (no push: the caller asked for it). |
-| `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format, allow_taskwarrior}`. `key_format` is always `2`; `allow_taskwarrior` is always `false`, for 0.4 clients (gone at 1.0). |
+| `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format}`. `key_format` is always `2`. |
 | `GET sessions`         | `account:read`    | The account's sessions (devices and tokens). |
 | `DELETE sessions/<id>` | session           | Revokes a session: the caller's own, or another with `devices:write`. `204`. |
 | `POST tokens`          | `tokens:write`    | `{name, scopes, expires_days?, expires_ms?}` (30 or 90 days, or a time) → `201 {token, id}`: an agent token. `400 name_invalid`. |
