@@ -1436,6 +1436,124 @@ void main() {
     expect(find.byTooltip('Create new task'), findsOneWidget);
   });
 
+  group('a save on leaving the app whose repeat is refused', () {
+    VelvetException? refuse(CommandDto c) =>
+        c is CommandDto_UpdateTask && c.patch.repeat is! PatchRepeat_Keep
+        ? const VelvetException(
+            'invalid_input',
+            "a task with subtasks can't repeat",
+          )
+        : null;
+
+    /// "Call mum" open, renamed and made to repeat.
+    Future<FakeEngineApi> edited(WidgetTester tester) async {
+      final engine = _setup()..refuseCommand = refuse;
+      await pumpVelvet(tester, engine);
+      await _openDetail(tester, 'Call mum');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Call mum'),
+        'Ring',
+      );
+      await setRepeat(tester);
+      return engine;
+    }
+
+    List<TaskPatchDto> patches(FakeEngineApi e) => [
+      for (final c in _updates(e)) (c as CommandDto_UpdateTask).patch,
+    ];
+
+    /// The app is left and opened again, before the save is answered.
+    void leaveAndReturn(WidgetTester tester) {
+      for (final s in const [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+    }
+
+    testWidgets('saves the other edits', (tester) async {
+      final engine = await edited(tester);
+      leaveAndReturn(tester);
+      await tester.pumpAndSettle();
+      final sent = patches(engine);
+      expect(sent, hasLength(2));
+      expect(sent.last.title, 'Ring');
+      expect(sent.last.when, isA<PatchWhen_Set>());
+      expect(sent.last.repeat, isA<PatchRepeat_Keep>());
+
+      // The page still has the repeat: going back says why it isn't saved.
+      await _back(tester);
+      expect(patches(engine), hasLength(3));
+      expect(patches(engine).last.title, isNull);
+      expect(patches(engine).last.repeat, isA<PatchRepeat_Set>());
+      expect(
+        find.textContaining("A task with subtasks can't repeat."),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('saves them when another task opens', (tester) async {
+      final engine = await edited(tester);
+      final router = GoRouter.of(tester.element(find.byType(TaskDetailScreen)));
+      router.go('/');
+      router.push('/task/a');
+      await tester.pumpAndSettle();
+      final sent = patches(engine);
+      expect(sent, hasLength(2));
+      expect(sent.last.title, 'Ring');
+      expect(sent.last.repeat, isA<PatchRepeat_Keep>());
+    });
+
+    testWidgets('an edit made meanwhile survives', (tester) async {
+      final engine = await edited(tester);
+      final gate = engine.execGate = Completer<void>();
+      leaveAndReturn(tester);
+      await tester.pump();
+      await tester.enterText(find.widgetWithText(TextField, 'Ring'), 'Ring 2');
+      engine.execGate = null;
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(patches(engine).last.title, 'Ring 2');
+      expect(find.text('Ring 2'), findsOneWidget);
+    });
+
+    testWidgets('an edit saved meanwhile is not undone', (tester) async {
+      final engine = await edited(tester);
+      final gate = engine.execGate = Completer<void>();
+      leaveAndReturn(tester);
+      await tester.pump();
+      await tester.enterText(find.widgetWithText(TextField, 'Ring'), 'Ring 2');
+      engine.execGate = null;
+      await _back(tester);
+      expect(find.byType(TaskDetailScreen), findsNothing);
+      expect(patches(engine).last.title, 'Ring 2');
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(patches(engine), hasLength(3));
+      expect(patches(engine).last.title, 'Ring 2');
+      expect(patches(engine).last.when, isA<PatchWhen_Set>());
+    });
+
+    testWidgets('another failure keeps the repeat for the next save', (
+      tester,
+    ) async {
+      final engine = await edited(tester);
+      engine.refuseCommand = (_) => const VelvetException('storage', 'no');
+      leaveAndReturn(tester);
+      await tester.pumpAndSettle();
+      expect(patches(engine), hasLength(1));
+      engine.refuseCommand = null;
+      await _back(tester);
+      expect(patches(engine).last.title, 'Ring');
+      expect(patches(engine).last.repeat, isA<PatchRepeat_Set>());
+    });
+  });
+
   testWidgets('second_back_discards_when_nothing_else_saves', (tester) async {
     final engine = _setup()
       ..refuseCommand = (c) => c is CommandDto_UpdateTask
