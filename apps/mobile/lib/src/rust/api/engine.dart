@@ -129,7 +129,7 @@ Future<SyncResultDto> joinSession({
 Future<bool> knowsAccount({required String clientId}) =>
     RustLib.instance.api.crateApiEngineKnowsAccount(clientId: clientId);
 
-/// Replays this device's unsynced edits onto the account's new history
+/// Combines this device with the account's new history
 /// (after a key rotation).
 Future<RejoinDto> rejoin({required SessionConfigDto cfg}) =>
     RustLib.instance.api.crateApiEngineRejoin(cfg: cfg);

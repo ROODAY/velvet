@@ -127,6 +127,9 @@ pub struct SyncOutcome {
     /// How many tasks and lists this device put back on a server that had lost
     /// them, or changes to them (see [`crate::store::Store::sync_own`]).
     pub put_back: usize,
+    /// How many tasks and lists have a change made here that gave way to a later
+    /// one, after the server's history was replaced.
+    pub left_out: usize,
 }
 
 /// A sync server's base URL: `http://` or `https://`, a non-empty host, no

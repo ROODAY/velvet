@@ -33,8 +33,8 @@ fn error_body(e: &VelvetError) -> serde_json::Value {
     let mut body = serde_json::json!({"kind": e.kind(), "message": e.to_string()});
     let code = match e {
         VelvetError::Account { code, .. } => Some(code.as_str()),
-        e if velvet_core::rejoin::is_other_tasks(e) => Some("other_tasks"),
-        e if velvet_core::rejoin::is_no_tasks(e) => Some("no_tasks"),
+        e if velvet_core::join::is_other_tasks(e) => Some("other_tasks"),
+        e if velvet_core::join::is_no_tasks(e) => Some("no_tasks"),
         e if velvet_core::engine::is_choose_join(e) => Some("choose_join"),
         _ => None,
     };
@@ -322,7 +322,7 @@ impl VelvetWasm {
         Ok(serde_json::json!({"changed": out.changed, "put_back": out.put_back}).to_string())
     }
 
-    /// Replays this device's unsynced edits onto the account's new history
+    /// Combines this device with the account's new history
     /// (after a key rotation): `{"changed": bool, "applied": n, "left_out": n}`.
     pub async fn rejoin(&self, cfg_json: String) -> Res<String> {
         let c = account::session_config(&cfg_json)?;
@@ -467,9 +467,9 @@ mod tests {
     #[wasm_bindgen_test]
     fn error_bodies_carry_the_codes_the_worker_matches() {
         let code = |e: VelvetError| error_body(&e)["code"].as_str().map(str::to_string);
-        let other = VelvetError::HistoryMismatch(velvet_core::rejoin::OTHER_TASKS.into());
+        let other = VelvetError::HistoryMismatch(velvet_core::join::OTHER_TASKS.into());
         assert_eq!(code(other).as_deref(), Some("other_tasks"));
-        let none = VelvetError::InvalidInput(velvet_core::rejoin::NO_TASKS.into());
+        let none = VelvetError::InvalidInput(velvet_core::join::NO_TASKS.into());
         assert_eq!(code(none).as_deref(), Some("no_tasks"));
         let choose = VelvetError::InvalidInput(velvet_core::engine::CHOOSE_JOIN.into());
         assert_eq!(code(choose).as_deref(), Some("choose_join"));

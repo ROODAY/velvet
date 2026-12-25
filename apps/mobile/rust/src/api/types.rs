@@ -32,8 +32,8 @@ impl From<VelvetError> for BridgeError {
     fn from(e: VelvetError) -> Self {
         let code = match &e {
             VelvetError::Account { code, .. } => Some(code.clone()),
-            e if core::rejoin::is_other_tasks(e) => Some("other_tasks".to_string()),
-            e if core::rejoin::is_no_tasks(e) => Some("no_tasks".to_string()),
+            e if core::join::is_other_tasks(e) => Some("other_tasks".to_string()),
+            e if core::join::is_no_tasks(e) => Some("no_tasks".to_string()),
             e if core::engine::is_choose_join(e) => Some("choose_join".to_string()),
             _ => None,
         };

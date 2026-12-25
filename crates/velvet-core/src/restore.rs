@@ -19,17 +19,21 @@
 //! The server keeps its history, so a record it lacks was lost with a version,
 //! unless the history says that it was removed.
 //!
-//! The same is done when the server has an account again whose key was replaced
-//! since: this device has its tasks under the new key, with later times.
+//! The same is done after the account's key was replaced, which starts a new
+//! history, and when a restored server has the account again as it was before
+//! that. The device that replaces the key uploads all it has, also what was
+//! deleted ([`everything`]), so what is missing there is only what that device
+//! never had.
 
 use crate::error::{Result, VelvetError};
 use crate::keys::{
-    ACCOUNTS, META_UUID, MODIFIED, SCHEMA, SCHEMA_VERSION, STATUS, decode_ts, encode_ts,
+    ACCOUNT_PREFIX, END, ENTRY, META_UUID, MODIFIED, SCHEMA, SCHEMA_VERSION, STATUS, decode_ts,
+    encode_ts,
 };
 use crate::store::journal::{Did, Entry, Journal};
 use crate::sync::{is_gone, is_unknown, map_sync_error};
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use taskchampion::Operation;
 use taskchampion::server::{GetVersionResult, Server};
@@ -179,6 +183,8 @@ pub(crate) struct Plan {
     pub give: Vec<Operation>,
     /// How many tasks and lists `give` changes.
     pub put_back: usize,
+    /// How many tasks and lists have an unsynced change that gives way.
+    pub left_out: usize,
 }
 
 /// When something was changed: at `at`, or no later than that.
@@ -381,9 +387,16 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
         known.filter(|p| !map.contains_key(*p)).collect()
     };
 
-    let deleted = journal.deleted_before_this_key();
+    let gone = journal.gone(|uuid| device.records.contains_key(uuid));
+    // An unsynced change that somebody would miss: not a stamp that goes with
+    // another change, nor a value changed back.
+    let is_a_loss = |uuid: Uuid, property: &str, mine: Option<&String>| {
+        let edit = local.edits.get(&(uuid, property.to_string()));
+        ![MODIFIED, ENTRY, END].contains(&property) && edit.is_some_and(|u| u.old.as_ref() != mine)
+    };
     let mut plan = Plan::default();
     let mut changed: HashSet<Uuid> = HashSet::new();
+    let mut lost: HashSet<Uuid> = HashSet::new();
     let empty = TaskMap::new();
     let uuids: BTreeSet<Uuid> = device
         .records
@@ -421,19 +434,10 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                 changed.insert(uuid);
             }
             (None, Some(rec)) => {
-                let known = seen.filter(|k| rec.touched <= *k && !device.base.is_nil());
-                // Deleted before the key was replaced: also when it was put back
-                // by a device that hadn't heard of it.
-                let deleted = match known {
-                    Some(k) if journal.saw_before(ids[k]) => Some(journal.deleted_before(uuid)),
-                    Some(_) => None,
-                    None => deleted.get(&uuid).copied().filter(|at| {
-                        let status = rec.cells.get(STATUS);
-                        status.is_some_and(|c| c.when.at < *at)
-                    }),
-                };
-                let known = known.filter(|_| deleted.is_none());
-                if local.removed.contains(&uuid) || known.is_some() {
+                let known = seen.is_some_and(|k| {
+                    rec.touched <= k && !device.base.is_nil() && !journal.saw_before(ids[k])
+                });
+                if local.removed.contains(&uuid) || known {
                     // Removed here, after what the server has.
                     plan.give.push(Operation::Delete {
                         uuid,
@@ -450,9 +454,14 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                         plan.take.push(update(uuid, k, None, Some(v), cell.when.at));
                     }
                 }
+                // Put back by a device that hadn't heard of the deletion.
+                let deleted = gone.get(&uuid).copied().filter(|at| {
+                    let status = rec.cells.get(STATUS);
+                    status.is_some_and(|c| c.when.at < *at)
+                });
                 if let Some(at) = deleted {
-                    let gone = "deleted".to_string();
-                    let op = update(uuid, STATUS, None, Some(&gone), at);
+                    let deleted = "deleted".to_string();
+                    let op = update(uuid, STATUS, None, Some(&deleted), at);
                     plan.take.push(op.clone());
                     plan.give.push(op);
                     changed.insert(uuid);
@@ -500,6 +509,10 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                         plan.give.push(update(uuid, k, None, None, at));
                     }
                 }
+                // Deleted there for good: nobody sees what else it gets.
+                let deleted = rows.iter().any(|(k, _, theirs, stays, ..)| {
+                    *k == STATUS && !stays && theirs.is_some_and(|s| s == "deleted")
+                });
                 for (k, mine, theirs, stays, at, their_at, exact) in rows {
                     if mine == theirs {
                         // The same change, made again later: a third device
@@ -511,23 +524,35 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                     }
                     if stays {
                         plan.give.push(update(uuid, k, theirs, mine, at));
-                        if k != MODIFIED {
+                        if k != MODIFIED && !deleted {
                             changed.insert(uuid);
                         }
                     } else {
                         plan.take.push(update(uuid, k, mine, theirs, their_at));
                     }
+                    if (deleted || !stays) && is_a_loss(uuid, k, mine) {
+                        lost.insert(uuid);
+                    }
                 }
             }
         }
     }
-    let accounts = server.get(&META_UUID).and_then(|r| r.cells.get(ACCOUNTS));
-    if Accounts::read(accounts.and_then(|c| c.value.as_ref())).is_some_and(|a| a.restored) {
-        plan.give
-            .extend(deletion_marks(device, |u| server.contains_key(u)));
+    // Another device may still have these. This one takes them too, so that all
+    // have the same.
+    for (uuid, at) in gone.iter().filter(|(uuid, _)| !server.contains_key(uuid)) {
+        let set = |k, v: String| update(*uuid, k, None, Some(&v), *at);
+        let mark = [
+            Operation::Create { uuid: *uuid },
+            set(STATUS, "deleted".into()),
+            set(MODIFIED, encode_ts(*at)),
+        ];
+        plan.take.extend(mark.clone());
+        plan.give.extend(mark);
     }
     changed.remove(&META_UUID);
+    lost.remove(&META_UUID);
     plan.put_back = changed.len();
+    plan.left_out = lost.len();
     Ok(Some(plan))
 }
 
@@ -567,64 +592,34 @@ fn mine_stays(p: MineOrTheirs<'_>) -> bool {
     p.at.at > p.cell.when.at
 }
 
-/// The account's client ids, in the settings record: a replaced key changes
-/// them. A server that has the account under an earlier one was restored from a
-/// backup.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Accounts {
-    /// The one this was written for. A copy under another one isn't about it.
-    pub(crate) now: Uuid,
-    pub(crate) before: Vec<Uuid>,
-    /// After such a restore this device's tasks were uploaded in place of the
-    /// server's ([`crate::rotation::put_back`]). A device that had the account
-    /// under an earlier id has to combine with them, as they may lack changes it
-    /// made, instead of taking what is missing as deleted.
-    #[serde(default)]
-    pub(crate) restored: bool,
-}
-
-impl Accounts {
-    pub(crate) fn read(settings: Option<&String>) -> Option<Accounts> {
-        serde_json::from_str(settings?).ok()
-    }
-}
-
-/// What this device knows was deleted before the key was replaced, for an account
-/// that is `restored`: another device may still have it.
-fn deletion_marks(device: &Device, there: impl Fn(&Uuid) -> bool) -> Vec<Operation> {
-    let deleted = device.journal.deleted_before_this_key().into_iter();
-    let deleted = deleted.filter(|(uuid, _)| !device.records.contains_key(uuid) && !there(uuid));
-    let marks = deleted.flat_map(|(uuid, at)| {
-        let set = |k, v: String| update(uuid, k, None, Some(&v), at);
-        [
-            Operation::Create { uuid },
-            set(STATUS, "deleted".into()),
-            set(MODIFIED, encode_ts(at)),
-        ]
-    });
-    marks.collect()
+/// The account's client ids, from the properties of the settings record: a
+/// replaced key changes them. A device that knows an earlier one has the same
+/// tasks, and a server that has the account under an earlier one was restored
+/// from a backup. A copy of the record in another account has the ids of the
+/// first. Each has a property of its own, so that none is lost whatever two
+/// devices say, and whatever their clocks.
+pub(crate) fn account_ids<'a>(settings: impl Iterator<Item = &'a String>) -> HashSet<Uuid> {
+    let ids = settings.filter_map(|p| p.strip_prefix(ACCOUNT_PREFIX)?.parse().ok());
+    ids.collect()
 }
 
 /// All that this device has, as changes with the times they were made at, for
-/// an account that is empty. Tasks in the trash stay behind, unless the account
-/// is `restored`: then other devices must hear of what was deleted. (What was
-/// deleted under an earlier key, the join after it sends: [`deletion_marks`].)
-pub(crate) fn everything(device: &Device, accounts: &Accounts) -> Result<Vec<Operation>> {
+/// an account that is empty. With what was deleted: a device that comes later
+/// may not have heard of it.
+/// `accounts`: the client ids it has and had, if it is this device's own.
+pub(crate) fn everything(
+    device: &Device,
+    accounts: Option<HashSet<Uuid>>,
+) -> Result<Vec<Operation>> {
     let empty = History::default();
     let mut all = plan(device, &empty, true)?.unwrap_or_default().give;
-    if !accounts.restored {
-        let trashed = |uuid: &Uuid| {
-            let status = device.records.get(uuid).and_then(|r| r.get(STATUS));
-            status.is_some_and(|s| s == "deleted")
-        };
-        all.retain(|op| match op {
-            Operation::Create { uuid } | Operation::Update { uuid, .. } => !trashed(uuid),
-            _ => true,
-        });
-    }
-    if device.records.contains_key(&META_UUID) {
-        let value = serde_json::to_string(accounts).expect("ids serialize");
-        all.push(update(META_UUID, ACCOUNTS, None, Some(&value), Utc::now()));
+    if let Some(settings) = device.records.get(&META_UUID) {
+        let known = account_ids(settings.keys());
+        for id in accounts.iter().flatten().filter(|id| !known.contains(id)) {
+            let property = format!("{ACCOUNT_PREFIX}{id}");
+            let set = "x".to_string();
+            all.push(update(META_UUID, &property, None, Some(&set), Utc::now()));
+        }
     }
     Ok(all)
 }

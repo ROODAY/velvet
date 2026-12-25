@@ -310,7 +310,7 @@ pub async fn knows_account(client_id: String) -> BridgeResult<bool> {
     Ok(engine()?.knows_account(id).await?)
 }
 
-/// Replays this device's unsynced edits onto the account's new history
+/// Combines this device with the account's new history
 /// (after a key rotation).
 pub async fn rejoin(cfg: SessionConfigDto) -> BridgeResult<RejoinDto> {
     let c = session_config(cfg)?;

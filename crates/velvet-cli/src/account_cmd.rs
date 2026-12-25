@@ -511,8 +511,8 @@ async fn signed_in(
     // choices, with no rejoin to recommend.
     let other_tasks = || anyhow!(other_tasks_question(args.paired));
     let explain = |e: VelvetError| match e {
-        e if velvet_core::rejoin::is_other_tasks(&e) => other_tasks(),
-        e if velvet_core::rejoin::is_no_tasks(&e) => no_data(),
+        e if velvet_core::join::is_other_tasks(&e) => other_tasks(),
+        e if velvet_core::join::is_no_tasks(&e) => no_data(),
         VelvetError::HistoryMismatch(_) => mismatch(),
         VelvetError::UnknownAccount(_) => no_data(),
         e => explain_session(e, &format!("velvet login --server {here} --keep-server")),
@@ -558,6 +558,7 @@ async fn signed_in(
                 changed: out.changed,
                 sent: false,
                 put_back: 0,
+                left_out: 0,
             }
         }
         Some(LoginMode::Join(mode)) => engine.join(cfg, last, Some(mode)).await.map_err(explain)?,
@@ -573,13 +574,14 @@ async fn signed_in(
                 changed: out.changed,
                 sent: false,
                 put_back: 0,
+                left_out: 0,
             }
         }
         None => {
             // A device that synced this server under another client id may
             // hold the same tasks under a replaced key: always ask then,
             // even when every task id is already on the server (the join
-            // would otherwise go ahead without the conflict check).
+            // would otherwise go ahead as with another account's).
             let here_before = synced_here(dir, server, last);
             let replaced =
                 here_before && last.is_some_and(|l| l != client_id) && found == KeyCheck::Unlocks;
@@ -870,6 +872,7 @@ pub async fn sync(
                     changed: o.changed,
                     sent: false,
                     put_back: 0,
+                    left_out: 0,
                 },
                 o.into(),
             )
@@ -932,11 +935,11 @@ async fn sync_error(engine: &Engine, dir: &Path, s: &SessionSync, e: VelvetError
         VelvetError::SyncRejected(_) => {
             rejected_why(engine, &s.server, &s.session, s.client_id, e).await
         }
-        e if velvet_core::rejoin::is_other_tasks(&e) => anyhow!(
-            "This account holds other tasks than the ones this device synced, so `--rejoin` would drop this device's tasks. Run `velvet login --server {}` with {OTHER_CHOICES}.",
+        e if velvet_core::join::is_other_tasks(&e) => anyhow!(
+            "This account holds other tasks than the ones this device synced, so `--rejoin` would mix the two. Run `velvet login --server {}` with {OTHER_CHOICES}.",
             s.server
         ),
-        e if velvet_core::rejoin::is_no_tasks(&e) => anyhow!(
+        e if velvet_core::join::is_no_tasks(&e) => anyhow!(
             "This server has no tasks for your account. Run `velvet login --server {} --upload` to upload this device's tasks.",
             s.server
         ),
@@ -1046,7 +1049,7 @@ pub fn other_tasks_question(paired: bool) -> String {
         "Rerun `velvet login`"
     };
     format!(
-        "This account holds other tasks than the ones this device synced (it may have been deleted and created again), so `--rejoin` would drop this device's tasks. {rerun} with {OTHER_CHOICES}."
+        "This account holds other tasks than the ones this device synced (it may have been deleted and created again), so `--rejoin` would mix the two. {rerun} with {OTHER_CHOICES}."
     )
 }
 

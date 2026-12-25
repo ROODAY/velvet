@@ -17,6 +17,7 @@
 use crate::error::Result;
 #[cfg(any(feature = "native", target_arch = "wasm32"))]
 use crate::error::VelvetError;
+use crate::keys::STATUS;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -87,8 +88,11 @@ impl Entry {
                     let at = at.timestamp_nanos_opt().unwrap_or_default();
                     last.entry(uuid).or_default().insert(property, at);
                 }
+                // Nothing says when, but it was deleted before.
                 Did::Removed(uuid) => {
-                    last.remove(&uuid);
+                    if let Some(of) = last.get_mut(&uuid) {
+                        of.retain(|property, _| *property == STATUS);
+                    }
                 }
             }
         }
@@ -179,10 +183,10 @@ fn lines(entries: &[Entry]) -> (Vec<Vec<&Entry>>, Vec<&Entry>) {
 #[derive(Debug, Default)]
 pub(crate) struct Journal {
     now: Line,
-    /// The accounts whose tasks this replica's were, before their key was
-    /// replaced: a restored server may have one again. A line that broke within
-    /// an account isn't one.
-    before: Vec<Line>,
+    /// The versions it saw before the account's key was replaced: a restored
+    /// server may have them again. A line that broke within an account isn't
+    /// about that.
+    before: HashSet<Uuid>,
     /// Where [`super::Store::read_earlier`] goes on.
     read_to: Uuid,
 }
@@ -206,7 +210,7 @@ impl Journal {
                 }
                 return Journal {
                     now,
-                    before: Vec::new(),
+                    before: HashSet::new(),
                     read_to,
                 };
             }
@@ -216,7 +220,9 @@ impl Journal {
         }
         let now = Line::of(&now);
         let before = lines.iter().map(|l| Line::of(l));
-        let before = before.filter(|l| l.account != now.account).collect();
+        let before = before.filter(|l| l.account != now.account);
+        let before = before.flat_map(|l| l.versions.into_iter().chain([l.start]));
+        let before = before.collect();
         Journal {
             now,
             before,
@@ -230,7 +236,7 @@ impl Journal {
 
     /// Whether it saw `version` only under a key that was replaced since.
     pub(crate) fn saw_before(&self, version: Uuid) -> bool {
-        !self.now.saw(version) && self.before.iter().any(|l| l.saw(version))
+        !self.now.saw(version) && self.before.contains(&version)
     }
 
     /// Every version up to the last one seen is in here.
@@ -250,27 +256,13 @@ impl Journal {
         Some(DateTime::from_timestamp_nanos(*at))
     }
 
-    /// When `uuid` was deleted, if that was under a key that was replaced since:
-    /// deleted tasks don't go along to the new one. No later than the first
-    /// change under this key.
-    pub(crate) fn deleted_before(&self, uuid: Uuid) -> DateTime<Utc> {
-        let known = self.before.iter().rev();
-        let mut known = known.filter_map(|l| l.times.get(&uuid)?.get(crate::keys::STATUS));
-        let first = || {
-            let all = self.now.times.values().flat_map(|of| of.values());
-            all.copied().min()
-        };
-        let at = known.next().copied().or_else(first);
-        DateTime::from_timestamp_nanos(at.unwrap_or_default())
-    }
-
-    /// The records known only from before the key was replaced, with
-    /// [`Journal::deleted_before`]: deleted, if this device doesn't have them.
-    pub(crate) fn deleted_before_this_key(&self) -> HashMap<Uuid, DateTime<Utc>> {
-        let all = self.before.iter().flat_map(|l| l.times.keys());
-        let all: HashSet<_> = all.filter(|u| !self.now.times.contains_key(u)).collect();
-        let all = all.into_iter().map(|u| (*u, self.deleted_before(*u)));
-        all.collect()
+    /// The records it knows that aren't `here` any more, and when they were
+    /// deleted. They were removed outright, as Taskwarrior does to purge a task.
+    pub(crate) fn gone(&self, here: impl Fn(&Uuid) -> bool) -> HashMap<Uuid, DateTime<Utc>> {
+        let all = self.now.times.iter().filter(|(uuid, _)| !here(uuid));
+        let all = all.filter_map(|(uuid, of)| Some((*uuid, *of.get(STATUS)?)));
+        all.map(|(uuid, at)| (uuid, DateTime::from_timestamp_nanos(at)))
+            .collect()
     }
 
     /// The properties it has a time for, by record.
@@ -317,6 +309,9 @@ fn compact(entries: &[Entry]) -> Vec<Entry> {
         out.push(e);
     }
     out.drain(..out.len().saturating_sub(KEEP_ACCOUNTS));
+    // Of an earlier key's only the versions are read.
+    let last = out.len().saturating_sub(1);
+    out[..last].iter_mut().for_each(|e| e.times.clear());
     if !rest.is_empty() {
         let mut e = one(&rest);
         e.earlier = true;
@@ -501,7 +496,6 @@ mod idb_journal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keys::STATUS;
 
     const T: Uuid = Uuid::from_u128(1000);
 
@@ -531,10 +525,18 @@ mod tests {
             (Some(3), Some(7), None)
         );
         assert!(j.is_whole() && j.gap().is_none());
-        // A removed record's times go with it.
-        let did = [Did::Set(T, "a", Utc::now()), Did::Removed(T)];
+        // Of a removed record only when it was deleted.
+        let now = Utc::now();
+        let did = [
+            Did::Set(T, "a", now),
+            Did::Set(T, STATUS, now),
+            Did::Removed(T),
+        ];
         let e = Entry::new(None, v(0), vec![v(1)], did.into_iter());
-        assert!(e.times.is_empty());
+        let j = Journal::new(&[e], v(1));
+        assert_eq!((j.changed(T, "a"), j.changed(T, STATUS)), (None, Some(now)));
+        assert_eq!(j.gone(|_| false), HashMap::from([(T, now)]));
+        assert!(j.gone(|_| true).is_empty());
     }
 
     /// Nothing from before a sync that wasn't noted is used, nor is a journal
@@ -590,9 +592,6 @@ mod tests {
             let j = Journal::new(&all, v(101));
             assert!(j.is_whole() && j.saw(v(1)) && j.saw_before(v(1)) && !j.saw_before(v(101)));
             assert_eq!((at(&j, STATUS), at(&j, "b")), (None, Some(9)));
-            assert_eq!(j.deleted_before(T).timestamp(), 8);
-            assert!(j.deleted_before_this_key().is_empty());
-            assert_eq!(j.deleted_before(v(5)).timestamp(), 9);
         }
     }
 

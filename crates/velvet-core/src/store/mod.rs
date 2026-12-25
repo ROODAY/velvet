@@ -13,9 +13,7 @@ mod undo;
 use crate::error::{Result, VelvetError};
 use crate::index::Index;
 use crate::join::{RemoteSummary, probe_remote_on};
-use crate::keys::{
-    ACCOUNTS, META_UUID, MODIFIED, SCHEMA_VERSION, STATUS, decode_ts, encode_ts, legacy,
-};
+use crate::keys::{META_UUID, MODIFIED, SCHEMA_VERSION, STATUS, decode_ts, encode_ts, legacy};
 use crate::model::MetaRecord;
 use crate::record::{Record, force_meta_fields, parse_record, write_meta_fields};
 use crate::restore;
@@ -43,11 +41,22 @@ const COMBINE_AT_MOST: usize = 5;
 /// How many versions [`Store::read_earlier`] reads before they are saved.
 const SAVE_EARLIER_AT: usize = 100;
 
+/// What a sync does when the server's history isn't the one this replica knows.
+#[derive(Clone, Copy, PartialEq)]
+enum Unknown {
+    /// Refuses it: the account may be another one.
+    Refuse,
+    /// Combines the two ([`crate::restore`]).
+    Combine,
+    /// As it surely isn't: combines them without a try.
+    Expect,
+}
+
 /// What [`Store::combine`] came to.
 enum Combined {
-    /// With so many tasks and lists for the server; and whether it didn't know
-    /// this replica's version.
-    Done(usize, bool),
+    /// With so many tasks and lists for the server, so many whose change here
+    /// gave way; and whether it didn't know this replica's version.
+    Done(usize, usize, bool),
     /// Another process changed this replica meanwhile: nothing was done.
     Changed,
     /// The server doesn't know this replica's version.
@@ -254,17 +263,23 @@ impl<S: Storage> Store<S> {
     /// Syncs with the server. A failed sync leaves local data intact; the index
     /// always reflects whatever was applied.
     pub async fn sync(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
-        self.sync_as(cfg, false).await
+        self.sync_as(cfg, Unknown::Refuse).await
     }
 
     /// [`Store::sync`] with the account this device last synced with. When its
     /// server lost what they had synced, the two are combined
     /// ([`crate::restore`]). Never for another account: that is a join.
     pub async fn sync_own(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
-        self.sync_as(cfg, true).await
+        self.sync_as(cfg, Unknown::Combine).await
     }
 
-    async fn sync_as(&mut self, cfg: &SyncConfig, own: bool) -> Result<SyncOutcome> {
+    /// [`Store::sync_own`] after the account's history was replaced, which counts
+    /// this device's changes whatever the server knows.
+    pub(crate) async fn sync_renewed(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
+        self.sync_as(cfg, Unknown::Expect).await
+    }
+
+    async fn sync_as(&mut self, cfg: &SyncConfig, unknown: Unknown) -> Result<SyncOutcome> {
         self.ensure_writable()?;
         let mut connection = match self.connection.take() {
             Some(c) if c.is_for(cfg) => c,
@@ -272,7 +287,7 @@ impl<S: Storage> Store<S> {
         };
         self.syncs_with(Some(cfg.client_id));
         let out = self
-            .sync_through(connection.start_sync(), cfg.avoid_snapshots, own)
+            .sync_through(connection.start_sync(), cfg.avoid_snapshots, unknown)
             .await;
         if out.is_ok() && (self.keep_connection || self.gap.is_some()) {
             self.connection = Some(connection);
@@ -331,7 +346,8 @@ impl<S: Storage> Store<S> {
         server: &mut Box<dyn Server>,
         avoid_snapshots: bool,
     ) -> Result<SyncOutcome> {
-        self.sync_through(server, avoid_snapshots, false).await
+        self.sync_through(server, avoid_snapshots, Unknown::Refuse)
+            .await
     }
 
     #[cfg(test)]
@@ -340,7 +356,8 @@ impl<S: Storage> Store<S> {
         server: &mut Box<dyn Server>,
         avoid_snapshots: bool,
     ) -> Result<SyncOutcome> {
-        self.sync_through(server, avoid_snapshots, true).await
+        self.sync_through(server, avoid_snapshots, Unknown::Combine)
+            .await
     }
 
     /// [`Store::combine_or_sync`], and what is left to do after a sync.
@@ -348,9 +365,11 @@ impl<S: Storage> Store<S> {
         &mut self,
         server: &mut Box<dyn Server>,
         avoid_snapshots: bool,
-        own: bool,
+        unknown: Unknown,
     ) -> Result<SyncOutcome> {
-        let mut out = self.combine_or_sync(server, avoid_snapshots, own).await?;
+        let mut out = self
+            .combine_or_sync(server, avoid_snapshots, unknown)
+            .await?;
         if std::mem::take(&mut self.blank_due) {
             let mut blank = blank_old_deleted(&self.all_data().await?, self.now());
             if !blank.is_empty() {
@@ -427,7 +446,8 @@ impl<S: Storage> Store<S> {
         Ok(())
     }
 
-    /// The sync of [`Store::sync`] and, with `own`, [`Store::sync_own`].
+    /// The sync of [`Store::sync`], [`Store::sync_own`] and
+    /// [`Store::sync_renewed`].
     ///
     /// TaskChampion sends more than about 1 MB in several versions, and gets
     /// that wrong when the server has anything new: an upload that was stopped
@@ -440,11 +460,12 @@ impl<S: Storage> Store<S> {
         &mut self,
         server: &mut Box<dyn Server>,
         avoid_snapshots: bool,
-        own: bool,
+        unknown: Unknown,
     ) -> Result<SyncOutcome> {
         self.ensure_writable()?;
-        let mut lost = false;
-        if !self.has_much_to_send().await? {
+        let own = unknown != Unknown::Refuse;
+        let mut lost = unknown == Unknown::Expect;
+        if !lost && !self.has_much_to_send().await? {
             match self.sync_once(server, avoid_snapshots).await {
                 Err(VelvetError::HistoryMismatch(_) | VelvetError::UnknownAccount(_)) if own => {
                     lost = true;
@@ -453,13 +474,14 @@ impl<S: Storage> Store<S> {
             }
         }
         let before = self.index.clone();
-        let mut put_back = 0;
+        let (mut put_back, mut left_out) = (0, 0);
         for _ in 0..COMBINE_AT_MOST {
             match self.combine(server, own).await? {
-                Combined::Done(n, unknown) => {
-                    lost |= unknown;
+                Combined::Done(n, gave_way, was_unknown) => {
+                    lost |= was_unknown;
                     if lost {
                         put_back = put_back.max(n);
+                        left_out = left_out.max(gave_way);
                     }
                 }
                 Combined::Changed => continue,
@@ -475,6 +497,7 @@ impl<S: Storage> Store<S> {
                 changed: self.index != before,
                 sent: o.sent,
                 put_back,
+                left_out,
             });
         }
         Err(VelvetError::SyncUnreachable(
@@ -527,7 +550,7 @@ impl<S: Storage> Store<S> {
         self.history = undo::History::new();
         self.refresh().await?;
         let unknown = !base.is_nil() && !history.has(base);
-        Ok(Combined::Done(plan.put_back, unknown))
+        Ok(Combined::Done(plan.put_back, plan.left_out, unknown))
     }
 
     /// Where they are noted.
@@ -546,42 +569,62 @@ impl<S: Storage> Store<S> {
     pub(crate) async fn accounts(&mut self) -> Result<HashSet<Uuid>> {
         let mut all = journal::accounts(&self.journal_entries().await);
         let settings = self.load_data(META_UUID).await?;
-        let settings = settings.and_then(|d| d.get(ACCOUNTS).map(String::from));
-        if let Some(known) = restore::Accounts::read(settings.as_ref())
-            && all.contains(&known.now)
-        {
-            all.extend(known.before);
+        let known = settings.map(|d| restore::account_ids(d.iter().map(|(k, _)| k)));
+        let known = known.unwrap_or_default();
+        if !known.is_disjoint(&all) {
+            all.extend(known);
         }
         Ok(all)
+    }
+
+    /// Whether the account `id`, with the ids `there` in its settings, is this
+    /// replica's, now or before a key was replaced. `last`: one more id that
+    /// this replica had.
+    pub(crate) async fn is_own(
+        &mut self,
+        id: Uuid,
+        last: Option<Uuid>,
+        there: &HashSet<Uuid>,
+    ) -> Result<bool> {
+        let mut known = self.accounts().await?;
+        known.extend(last);
+        Ok(known.contains(&id) || (there.contains(&id) && !there.is_disjoint(&known)))
     }
 
     /// Uploads all that this device has to `cfg`'s account, which is empty, with
     /// the times it was changed at ([`restore::everything`]). The account had the
     /// ids in `before`. This replica stays as it is.
-    pub(crate) async fn upload_copy(
-        &mut self,
-        cfg: &SyncConfig,
-        before: Vec<Uuid>,
-        restored: bool,
-    ) -> Result<()> {
-        // After a start from a snapshot; without its server, `modified` has to do.
-        while self.can_read_earlier() {
-            self.read_earlier(SAVE_EARLIER_AT).await;
-        }
+    pub(crate) async fn upload_copy(&mut self, cfg: &SyncConfig, before: Vec<Uuid>) -> Result<()> {
         let mut known = self.accounts().await?;
         known.extend(before);
-        known.remove(&cfg.client_id);
-        let accounts = restore::Accounts {
-            now: cfg.client_id,
-            before: known.into_iter().collect(),
-            restored,
-        };
-        let device = self.device().await?;
-        let all = restore::everything(&device, &accounts)?;
+        known.insert(cfg.client_id);
+        let all = self.everything(Some(known)).await?;
         let mut copy = Store::open_bare(InMemoryStorage::new(), self.tz).await?;
-        copy.replica.commit_operations(all).await?;
+        copy.commit_as_is(all).await?;
         copy.sync(cfg).await?;
         Ok(())
+    }
+
+    /// [`restore::everything`]
+    pub(crate) async fn everything(
+        &mut self,
+        accounts: Option<HashSet<Uuid>>,
+    ) -> Result<Operations> {
+        // After a start from a snapshot; without its server, `modified` has to do.
+        while self.can_read_earlier() {
+            let gap = self.gap;
+            self.read_earlier(SAVE_EARLIER_AT).await;
+            if self.gap == gap {
+                break;
+            }
+        }
+        restore::everything(&self.device().await?, accounts)
+    }
+
+    /// Commits `ops` with the times they have.
+    pub(crate) async fn commit_as_is(&mut self, ops: Operations) -> Result<()> {
+        self.replica.commit_operations(ops).await?;
+        self.refresh().await
     }
 
     /// This device's side of a combining.
@@ -657,6 +700,7 @@ impl<S: Storage> Store<S> {
                 changed: self.end_deleted_series().await?,
                 sent: false,
                 put_back: 0,
+                left_out: 0,
             });
         }
         // A failed sync may still have applied pulled versions, so always refresh.
@@ -694,6 +738,7 @@ impl<S: Storage> Store<S> {
             changed: self.index != before,
             sent: pending > 0,
             put_back: 0,
+            left_out: 0,
         })
     }
 
@@ -797,8 +842,7 @@ impl<S: Storage> Store<S> {
     }
 
     /// Sets `modified` to now on every record `ops` create or change, unless
-    /// `ops` set it themselves (a re-import keeps each record's own). The
-    /// rejoin conflict check (`crate::rejoin`) compares edits against it.
+    /// `ops` set it themselves (a re-import keeps each record's own).
     async fn stamp_modified(&mut self, ops: &mut Operations) -> Result<()> {
         self.rewrite_revived(ops).await?;
         if !self.clock_offset.is_zero() {
@@ -1191,58 +1235,6 @@ impl<S: Storage> Store<S> {
                 "couldn't read the unsynced changes".into(),
             )),
         }
-    }
-
-    /// Replays the device's unsynced `edits` onto this (freshly pulled)
-    /// replica with the conflict check ([`crate::rejoin::plan`]), commits
-    /// them as new unsynced operations without an undo point, and returns
-    /// how many records got an applied edit and how many lost one (see
-    /// [`crate::rejoin::Plan`]).
-    pub async fn replay(&mut self, edits: &crate::rejoin::Edits) -> Result<(usize, usize)> {
-        use crate::rejoin::Change;
-        let server: HashMap<Uuid, crate::rejoin::TaskMap> =
-            self.export_all().await?.into_iter().collect();
-        let crate::rejoin::Plan {
-            changes,
-            applied,
-            left_out,
-        } = crate::rejoin::plan(edits, &server);
-        let mut ops = Operations::new();
-        let mut open: HashMap<Uuid, TaskData> = HashMap::new();
-        for change in changes {
-            match change {
-                Change::Create(uuid) => {
-                    open.insert(uuid, TaskData::create(uuid, &mut ops));
-                }
-                Change::Update {
-                    uuid,
-                    property,
-                    value,
-                } => {
-                    let data = match open.entry(uuid) {
-                        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                        std::collections::hash_map::Entry::Vacant(e) => {
-                            match self.replica.get_task_data(uuid).await? {
-                                Some(data) => e.insert(data),
-                                None => continue,
-                            }
-                        }
-                    };
-                    data.update(property, value, &mut ops);
-                }
-                Change::Delete(uuid) => {
-                    let data = match open.remove(&uuid) {
-                        Some(data) => Some(data),
-                        None => self.load_data(uuid).await?,
-                    };
-                    if let Some(mut data) = data {
-                        data.delete(&mut ops);
-                    }
-                }
-            }
-        }
-        self.commit(ops).await?;
-        Ok((applied, left_out))
     }
 
     /// Unsynced local operations (for tests).

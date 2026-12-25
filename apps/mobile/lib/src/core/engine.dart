@@ -231,7 +231,7 @@ abstract class EngineApi {
     JoinModeDto? mode,
   );
 
-  /// Replays this device's unsynced edits onto the account's new history.
+  /// Combines this device with the account's new history.
   Future<RejoinDto> rejoin(SessionConfigDto cfg);
   Future<SyncResultDto> uploadSession(SessionConfigDto cfg);
 

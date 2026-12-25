@@ -15,8 +15,10 @@
 //!    through (a lost reply) or be running on the server (a timeout): it is
 //!    aborted first, which the server runs after any commit in flight, then
 //!    `me` decides ([`pending_outcome`]).
-//! 4. The caller makes the new key this device's and rejoins its replica
-//!    onto the new history ([`crate::engine::Engine::rejoin`]).
+//! 4. The caller makes the new key this device's and combines its replica
+//!    with the new history ([`crate::engine::Engine::rejoin`]), as every other
+//!    device does. The upload has the times of all changes and what was
+//!    deleted, so that nothing is lost or comes back ([`crate::restore`]).
 
 use crate::account::{AccountApi, Http};
 use crate::engine::{Engine, EngineConfig};
@@ -236,7 +238,7 @@ async fn prepare_inner<H: Http>(
         let key = EncryptionKey::generate();
         let cfg = SyncConfig::session(&api.server, session, pending, &key, KeyFormat::Raw, false);
         let before = vec![old.client_id];
-        copy.upload_copy(cfg, before, false).await.map_err(up)?;
+        copy.upload_copy(cfg, before).await.map_err(up)?;
         Ok(key)
     }
     .await;
@@ -288,7 +290,7 @@ pub async fn put_back<H: Http>(
         client_id: id,
         ..cfg.clone()
     };
-    if let Err(e) = engine.upload_copy(new, vec![old, current], true).await {
+    if let Err(e) = engine.upload_copy(new, vec![old, current]).await {
         // Refused when another device began to do the same meanwhile: an abort
         // would drop its upload.
         if !matches!(e, VelvetError::SyncRejected(_)) {

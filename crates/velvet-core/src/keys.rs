@@ -33,8 +33,9 @@ pub const SORT: &str = "velvet_sort";
 /// Starred's sort, on the settings record; absent while it is Starred recently.
 pub const STARRED_SORT: &str = "velvet_starred_sort";
 pub const SCHEMA: &str = "velvet_schema";
-/// In the settings record: the account's client ids ([`crate::restore::Accounts`]).
-pub const ACCOUNTS: &str = "velvet_accounts";
+/// In the settings record, before each client id that the account has or had
+/// ([`crate::restore::account_ids`]).
+pub const ACCOUNT_PREFIX: &str = "velvet_account_";
 pub const MY_TASKS_NAME: &str = "velvet_my_tasks_name";
 pub const GOOGLE_ID: &str = "velvet_google_id";
 /// "Keep reminding": the minutes between reminders ([`decode_nag`]).

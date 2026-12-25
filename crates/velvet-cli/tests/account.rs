@@ -242,7 +242,7 @@ fn login_after_rotation_rejoins_and_reports() {
 
 /// An account deleted and created again under the same email has another
 /// client id, like a rotation, but other tasks: login must not rejoin it
-/// (that would drop this device's synced tasks) and asks instead.
+/// (that would mix the two) and asks instead.
 #[test]
 fn login_to_a_recreated_account_asks_instead_of_rejoining() {
     let Some(srv) = spawn_velvet_server() else {
