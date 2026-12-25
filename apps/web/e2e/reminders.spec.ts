@@ -124,7 +124,12 @@ test("only one tab notifies, and another takes over when it closes", async ({ fr
   await startAt(second, T0);
   await openApp(second);
   await expect
-    .poll(() => page.evaluate(async () => ((await navigator.locks.query()).held ?? []).length + ((await navigator.locks.query()).pending ?? []).length))
+    .poll(() =>
+      page.evaluate(async () => {
+        const { held = [], pending = [] } = await navigator.locks.query();
+        return [...held, ...pending].filter((l) => l.name === "velvet-reminders").length;
+      }),
+    )
     .toBe(2);
 
   await addTask(page, "Once", at(10));
