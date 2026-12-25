@@ -101,9 +101,6 @@ String addMonths(String ymd, int months) {
   return _fmt(DateTime.utc(p.y, p.m + months, p.d < last ? p.d : last));
 }
 
-/// The date one month after [ymd] (clamped to the end of that month).
-String addMonth(String ymd) => addMonths(ymd, 1);
-
 /// Which occurrence of its weekday [ymd] is in its month: 1..4, or -1 for the
 /// 5th (the last).
 ({int n, WeekdayDto weekday}) nthWeekdayOf(String ymd) {

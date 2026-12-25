@@ -1,10 +1,9 @@
-//! Shared helpers: an in-process velvet-server, a fake UnifiedPush endpoint, a
-//! raw protocol client and a stock `taskchampion-sync-server`.
+//! Shared helpers: an in-process velvet-server, a fake UnifiedPush endpoint and
+//! a raw protocol client.
 #![allow(dead_code)] // each test binary uses a different subset
 
 use std::net::SocketAddr;
-use std::path::{Path as FsPath, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::path::Path as FsPath;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -117,8 +116,8 @@ impl TestServer {
     }
 
     /// Writes a first version for `client` and leaves it with no account,
-    /// as a deleted account or a stock server leaves its data: through a
-    /// stand-in account's session, the account deleted afterwards.
+    /// as a deleted account leaves its data: through a stand-in
+    /// account's session, the account deleted afterwards.
     pub async fn orphan(&self, client: Uuid) -> Uuid {
         let stand_in = self.account(client).await;
         let (_, token) = self.session(&stand_in).await;
@@ -356,86 +355,6 @@ pub async fn add_version(url: &str, client: Uuid, parent: Uuid) -> reqwest::Resp
 pub fn version_id(resp: &reqwest::Response) -> Uuid {
     let v = resp.headers()["x-version-id"].to_str().unwrap();
     Uuid::parse_str(v).unwrap()
-}
-
-/// A stock `taskchampion-sync-server` on a random local port. Killed on
-/// drop; its data directory is the caller's.
-pub struct StockServer {
-    pub url: String,
-    child: Child,
-}
-
-impl Drop for StockServer {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// The installed `taskchampion-sync-server`: `$TASKCHAMPION_SYNC_SERVER`, the
-/// one on `PATH`, or the one `cargo install` put in `$CARGO_HOME/bin` (CI
-/// installs it there).
-fn sync_server_binary() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("TASKCHAMPION_SYNC_SERVER") {
-        return Some(PathBuf::from(p));
-    }
-    let name = format!("taskchampion-sync-server{}", std::env::consts::EXE_SUFFIX);
-    let on_path = std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .map(|dir| dir.join(&name))
-            .find(|bin| bin.is_file())
-    });
-    if on_path.is_some() {
-        return on_path;
-    }
-    let cargo_home = std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(|h| PathBuf::from(h).join(".cargo"))
-        })?;
-    let bin = cargo_home.join("bin").join(name);
-    bin.exists().then_some(bin)
-}
-
-impl StockServer {
-    /// Starts the stock server on `data_dir`. `None` (after an `eprintln!`)
-    /// when the binary isn't installed locally. Panics if `CI` is set and
-    /// it's missing.
-    pub async fn start(data_dir: &FsPath) -> Option<StockServer> {
-        let Some(bin) = sync_server_binary() else {
-            if std::env::var_os("CI").is_some() {
-                panic!("taskchampion-sync-server must be installed when CI is set");
-            }
-            eprintln!("taskchampion-sync-server not found; skipping");
-            return None;
-        };
-        let port = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap().port()
-        };
-        let child = Command::new(bin)
-            .args(["--listen", &format!("127.0.0.1:{port}")])
-            .arg("--data-dir")
-            .arg(data_dir)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let server = StockServer {
-            url: format!("http://127.0.0.1:{port}"),
-            child,
-        };
-        let deadline = Instant::now() + Duration::from_secs(15);
-        loop {
-            if reqwest::get(&server.url).await.is_ok() {
-                return Some(server);
-            }
-            assert!(Instant::now() < deadline, "sync server didn't start");
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
 }
 
 /// An open event stream, read as it arrives.

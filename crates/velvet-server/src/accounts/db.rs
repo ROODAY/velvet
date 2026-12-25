@@ -24,21 +24,23 @@ use super::secret::{hash_token, new_token, normalize_email, normalize_new_email}
 /// The schema this build creates and understands.
 pub const SCHEMA_VERSION: i64 = 5;
 
-/// Version 1. `registrations` is velvet-push's table, kept as it was (and kept
-/// with its rows when an older database is opened); version 2 rekeys it to
-/// sessions.
-const SCHEMA_V1: &str = "
+/// The whole schema. `accounts.uid` is a random UUID that stays the same across
+/// key rotations (unlike `client_id`). A registration belongs to a session and
+/// goes with it. `pending_purges` lists client ids whose rows still have to be
+/// deleted. `server_keys` holds the server's VAPID signing key.
+const SCHEMA: &str = "
     CREATE TABLE accounts (
-        id                INTEGER PRIMARY KEY AUTOINCREMENT,
-        email             TEXT NOT NULL UNIQUE,
-        email_verified    INTEGER NOT NULL DEFAULT 0,
-        password_hash     TEXT NOT NULL,
-        client_id         TEXT NOT NULL UNIQUE,
-        key_format        INTEGER NOT NULL CHECK (key_format IN (1, 2)),
-        allow_taskwarrior INTEGER NOT NULL DEFAULT 0,
-        disabled          INTEGER NOT NULL DEFAULT 0,
-        created_ms        INTEGER NOT NULL
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        email          TEXT NOT NULL UNIQUE,
+        email_verified INTEGER NOT NULL DEFAULT 0,
+        password_hash  TEXT NOT NULL,
+        client_id      TEXT NOT NULL UNIQUE,
+        key_format     INTEGER NOT NULL CHECK (key_format IN (1, 2)),
+        disabled       INTEGER NOT NULL DEFAULT 0,
+        created_ms     INTEGER NOT NULL,
+        uid            TEXT
     );
+    CREATE UNIQUE INDEX accounts_uid ON accounts (uid);
     -- A session is either an account's (`account_id`, kind `device` or
     -- `token`) or a decoy (no account, `decoy_client_id`, kind `decoy`).
     -- AUTOINCREMENT: ids of deleted accounts and sessions are never reused,
@@ -58,8 +60,6 @@ const SCHEMA_V1: &str = "
         CHECK ((kind = 'decoy') = (account_id IS NULL))
     );
     CREATE INDEX sessions_account ON sessions (account_id);
-    -- The plain route looks up the client ids no account owns here.
-    CREATE INDEX sessions_decoy ON sessions (decoy_client_id) WHERE kind = 'decoy';
     -- `created_by` is NULL for an operator's invite.
     CREATE TABLE invites (
         id         INTEGER PRIMARY KEY,
@@ -95,22 +95,6 @@ const SCHEMA_V1: &str = "
         session_id        INTEGER NOT NULL,
         started_ms        INTEGER NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS registrations (
-        client_id  TEXT NOT NULL,
-        device     TEXT NOT NULL,
-        transport  TEXT NOT NULL,
-        endpoint   TEXT NOT NULL,
-        updated_at INTEGER NOT NULL,
-        seq        INTEGER NOT NULL,
-        PRIMARY KEY (client_id, device)
-    );
-";
-
-/// Version 2: push registrations belong to sessions. Device-keyed rows from
-/// velvet-push can't be matched to a session and are dropped; devices register
-/// again when they sign in. Revoking a session deletes its registrations.
-const SCHEMA_V2: &str = "
-    DROP TABLE registrations;
     CREATE TABLE registrations (
         account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
         session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
@@ -118,47 +102,16 @@ const SCHEMA_V2: &str = "
         endpoint   TEXT NOT NULL,
         updated_at INTEGER NOT NULL,
         seq        INTEGER NOT NULL,
+        p256dh     BLOB NOT NULL DEFAULT x'',
+        auth       BLOB NOT NULL DEFAULT x'',
         PRIMARY KEY (account_id, session_id)
     );
     CREATE INDEX registrations_session ON registrations (session_id);
-";
-
-/// Version 3 (0.5): no Allow Taskwarrior and no key format 1. Every account
-/// must already be on key format 2 (checked first, by [`Db::init`]); the
-/// `taskwarrior` scope is also taken out of every session's scopes
-/// ([`drop_taskwarrior_scope`]).
-const SCHEMA_V3: &str = "
-    ALTER TABLE accounts DROP COLUMN allow_taskwarrior;
-";
-
-/// Version 4 (hosted): every account gets a `uid`, a random UUID that stays
-/// the same across key rotations (unlike `client_id`); existing rows are
-/// filled with a fresh version 4 UUID each. `sessions_decoy` goes (no lookup
-/// uses it). `pending_purges` lists client ids whose rows still have to be
-/// deleted.
-const SCHEMA_V4: &str = "
-    ALTER TABLE accounts ADD COLUMN uid TEXT;
-    UPDATE accounts SET uid =
-        lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' ||
-        substr(lower(hex(randomblob(2))), 2) || '-' ||
-        substr('89ab', abs(random()) % 4 + 1, 1) ||
-        substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)));
-    CREATE UNIQUE INDEX accounts_uid ON accounts (uid);
-    DROP INDEX sessions_decoy;
     CREATE TABLE pending_purges (
         client_id TEXT PRIMARY KEY,
         reason TEXT NOT NULL,
         created_ms INTEGER NOT NULL
     );
-";
-
-/// Version 5: registrations carry the subscription's keys (Web Push
-/// encryption), so those without are dropped, and the server keeps its VAPID
-/// signing key in `server_keys`.
-const SCHEMA_V5: &str = "
-    DELETE FROM registrations;
-    ALTER TABLE registrations ADD COLUMN p256dh BLOB NOT NULL DEFAULT x'';
-    ALTER TABLE registrations ADD COLUMN auth BLOB NOT NULL DEFAULT x'';
     CREATE TABLE server_keys (name TEXT PRIMARY KEY, value BLOB NOT NULL);
 ";
 
@@ -467,30 +420,6 @@ fn insert_account(
     }
 }
 
-/// Takes the `taskwarrior` scope (gone in version 3) out of every session's
-/// scopes, keeping the order of the rest.
-fn drop_taskwarrior_scope(conn: &Connection) -> Result<()> {
-    let rows: Vec<(i64, String)> = {
-        let mut stmt = conn.prepare("SELECT id, scopes FROM sessions")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
-    for (id, scopes) in rows {
-        let kept: Vec<&str> = scopes
-            .split_whitespace()
-            .filter(|&n| n != "taskwarrior")
-            .collect();
-        let kept = kept.join(" ");
-        if kept != scopes {
-            conn.execute(
-                "UPDATE sessions SET scopes = ?2 WHERE id = ?1",
-                params![id, kept],
-            )?;
-        }
-    }
-    Ok(())
-}
-
 /// Marks the invite with this hash used: `InviteInvalid` if there is none
 /// unused and unexpired.
 fn use_invite(conn: &Connection, hash: &str, now_ms: i64) -> Result<()> {
@@ -529,33 +458,44 @@ fn insert_pending_purge(conn: &Connection, client: Uuid, reason: &str, now_ms: i
     Ok(())
 }
 
-/// The database's file name before the rename to Velvet.
-const LEGACY_DB_FILE: &str = "prio-server.sqlite3";
-
-/// Moves a database left under the old Prio name to the new one, with its
-/// `-wal` and `-shm` files. Returns whether it moved anything: not when
-/// there is no old database, or when the new one already exists (then
-/// nothing is touched). The side files go first and the main file last, so
-/// a crash half way leaves the old name in place and the next start finishes.
-pub fn rename_legacy_db(data_dir: &Path) -> std::io::Result<bool> {
-    let new = data_dir.join(crate::DB_FILE);
-    let old = data_dir.join(LEGACY_DB_FILE);
-    if new.exists() || !old.exists() {
-        return Ok(false);
+/// The schema version of the database: 0 for a new one, else
+/// [`SCHEMA_VERSION`]. An older or newer one is refused. Only reads.
+fn stored_version(conn: &Connection) -> Result<i64> {
+    let (versioned, others): (bool, bool) = conn.query_row(
+        "SELECT COUNT(*) FILTER (WHERE name = 'schema_version') > 0,
+                COUNT(*) FILTER (WHERE name != 'schema_version') > 0
+         FROM sqlite_master WHERE type = 'table'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let version = if versioned {
+        conn.query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+            [],
+            |r| r.get(0),
+        )?
+    } else {
+        0
+    };
+    if version > SCHEMA_VERSION {
+        return Err(DbError::Other(format!(
+            "the database has schema version {version}; this build knows up to \
+             {SCHEMA_VERSION}"
+        )));
     }
-    for suffix in ["-wal", "-shm"] {
-        let from = data_dir.join(format!("{LEGACY_DB_FILE}{suffix}"));
-        if from.exists() {
-            std::fs::rename(&from, data_dir.join(format!("{}{suffix}", crate::DB_FILE)))?;
-        }
+    // Tables without a version are from before there were accounts.
+    if version != SCHEMA_VERSION && (version != 0 || others) {
+        return Err(DbError::Other(
+            "this database is from a release before 0.7.0; start 0.14.0 once, then this version"
+                .to_string(),
+        ));
     }
-    std::fs::rename(&old, &new)?;
-    Ok(true)
+    Ok(version)
 }
 
 impl Db {
-    /// Opens (or creates) the database at `path` and brings its schema up to
-    /// [`SCHEMA_VERSION`]. A database from a newer build is refused.
+    /// Opens (or creates) the database at `path`. One with another schema than
+    /// [`SCHEMA_VERSION`] is refused and left as it is.
     pub fn open(path: &Path) -> Result<Db> {
         Db::init(Connection::open(path)?)
     }
@@ -566,56 +506,18 @@ impl Db {
     }
 
     fn init(mut conn: Connection) -> Result<Db> {
+        // Refuses before anything is written.
+        let tx = conn.transaction()?;
+        stored_version(&tx)?;
+        drop(tx);
         conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
         conn.execute_batch(
             "PRAGMA foreign_keys = ON;
              CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);",
         )?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(version), 0) FROM schema_version",
-            [],
-            |r| r.get(0),
-        )?;
-        if version > SCHEMA_VERSION {
-            return Err(DbError::Other(format!(
-                "the database has schema version {version}; this build knows up to \
-                 {SCHEMA_VERSION}"
-            )));
-        }
-        if version < SCHEMA_VERSION {
-            // Before any change. Returning drops `tx`, which rolls back.
-            if (1..3).contains(&version) {
-                let legacy: i64 = tx.query_row(
-                    "SELECT COUNT(*) FROM accounts WHERE key_format != 2",
-                    [],
-                    |r| r.get(0),
-                )?;
-                if legacy > 0 {
-                    return Err(DbError::Other(
-                        "the database has accounts on key format 1; upgrade through \
-                         velvet-server 0.4.x and run `velvet key rotate` on each, then start 0.5"
-                            .to_string(),
-                    ));
-                }
-            }
-            if version < 1 {
-                tx.execute_batch(SCHEMA_V1)?;
-            }
-            if version < 2 {
-                tx.execute_batch(SCHEMA_V2)?;
-            }
-            if version < 3 {
-                tx.execute_batch(SCHEMA_V3)?;
-                drop_taskwarrior_scope(&tx)?;
-            }
-            if version < 4 {
-                tx.execute_batch(SCHEMA_V4)?;
-            }
-            if version < 5 {
-                tx.execute_batch(SCHEMA_V5)?;
-            }
-            tx.execute("DELETE FROM schema_version", [])?;
+        if stored_version(&tx)? == 0 {
+            tx.execute_batch(SCHEMA)?;
             tx.execute(
                 "INSERT INTO schema_version (version) VALUES (?1)",
                 [SCHEMA_VERSION],
@@ -2217,18 +2119,11 @@ mod tests {
     async fn reopening_keeps_the_data_and_the_schema_version() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("velvet-server.sqlite3");
-        // A velvet-push database: only `registrations`, no schema version.
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE registrations (
-                     client_id TEXT NOT NULL, device TEXT NOT NULL, transport TEXT NOT NULL,
-                     endpoint TEXT NOT NULL, updated_at INTEGER NOT NULL, seq INTEGER NOT NULL,
-                     PRIMARY KEY (client_id, device));
-                 INSERT INTO registrations VALUES ('c', 'd', 'unifiedpush', 'https://e', 1, 1);",
-            )
+        // A first start that stopped early leaves only an empty version table.
+        Connection::open(&path)
+            .unwrap()
+            .execute("CREATE TABLE schema_version (version INTEGER NOT NULL)", [])
             .unwrap();
-        }
         let db = Db::open(&path).unwrap();
         account(&db, "ana@example.com", 1).await;
         drop(db);
@@ -2240,19 +2135,14 @@ mod tests {
                 .is_some()
         );
         let conn = db.conn.clone();
-        let (version, regs): (i64, i64) = tokio::task::spawn_blocking(move || {
+        let version: i64 = tokio::task::spawn_blocking(move || {
             let conn = conn.lock().unwrap();
-            (
-                conn.query_row("SELECT version FROM schema_version", [], |r| r.get(0))
-                    .unwrap(),
-                conn.query_row("SELECT COUNT(*) FROM registrations", [], |r| r.get(0))
-                    .unwrap(),
-            )
+            conn.query_row("SELECT version FROM schema_version", [], |r| r.get(0))
+                .unwrap()
         })
         .await
         .unwrap();
-        // velvet-push's device-keyed registrations are dropped (version 2).
-        assert_eq!((version, regs), (SCHEMA_VERSION, 0));
+        assert_eq!(version, SCHEMA_VERSION);
     }
 
     #[tokio::test]
@@ -2263,176 +2153,6 @@ mod tests {
         assert!(!shown.contains("$argon2id$fake"), "{shown}");
         assert!(shown.contains("password_hash: \"<redacted>\""), "{shown}");
         assert!(shown.contains("ana@example.com"), "{shown}");
-    }
-
-    /// A version 2 database (0.4.x) at `path`: one account on `key_format`
-    /// with Allow Taskwarrior on, its device session and token (both with
-    /// `taskwarrior`), a decoy (every 0.4 scope) and a pending rotation.
-    fn v2_database(path: &Path, key_format: u8) {
-        let conn = Connection::open(path).unwrap();
-        conn.execute_batch(&format!(
-            "{SCHEMA_V1}{SCHEMA_V2}
-             CREATE TABLE schema_version (version INTEGER NOT NULL);
-             INSERT INTO schema_version (version) VALUES (2);
-             INSERT INTO accounts
-                 (id, email, password_hash, client_id, key_format, allow_taskwarrior, created_ms)
-                 VALUES (1, 'ana@example.com', 'h', '{}', {key_format}, 1, 0);
-             INSERT INTO sessions
-                 (id, account_id, decoy_client_id, token_hash, kind, name, scopes, created_ms,
-                  last_used_ms)
-                 VALUES
-                 (5, 1, NULL, 'hash-device', 'device', 'Pixel',
-                  'account:read devices:write pair sync taskwarrior tokens:write', 0, 0),
-                 (6, 1, NULL, 'hash-token', 'token', 'agent', 'sync taskwarrior', 0, 0),
-                 (7, NULL, '{}', 'hash-decoy', 'decoy', 'phone',
-                  'account:read devices:write pair sync taskwarrior tokens:write', 0, 0);
-             INSERT INTO rotations (account_id, pending_client_id, session_id, started_ms)
-                 VALUES (1, '{}', 5, 0);",
-            client(1),
-            client(9),
-            client(10),
-        ))
-        .unwrap();
-    }
-
-    fn account_columns(conn: &Connection) -> Vec<String> {
-        let mut stmt = conn.prepare("PRAGMA table_info(accounts)").unwrap();
-        stmt.query_map([], |r| r.get::<_, String>(1))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap()
-    }
-
-    fn schema_version(conn: &Connection) -> i64 {
-        conn.query_row("SELECT version FROM schema_version", [], |r| r.get(0))
-            .unwrap()
-    }
-
-    #[tokio::test]
-    async fn v2_database_climbs_to_v3_intact() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("velvet-server.sqlite3");
-        v2_database(&path, 2);
-        let db = Db::open(&path).unwrap();
-
-        let a = db.account_by_id(1).await.unwrap().expect("the account");
-        assert_eq!(
-            (a.email.as_str(), a.client_id, a.key_format),
-            ("ana@example.com", client(1), 2)
-        );
-        let sessions = db.sessions(1).await.unwrap();
-        let scopes: Vec<(i64, String)> = sessions
-            .iter()
-            .map(|s| (s.id, serde_json::to_string(&s.scopes).unwrap()))
-            .collect();
-        assert_eq!(
-            scopes,
-            [
-                (
-                    5,
-                    r#"["account:read","devices:write","pair","sync","tokens:write"]"#.to_string()
-                ),
-                (6, r#"["sync"]"#.to_string()),
-            ]
-        );
-        assert_eq!(
-            db.rotation(1).await.unwrap(),
-            Some(Rotation {
-                account_id: 1,
-                pending_client_id: client(10),
-                session_id: 5,
-                started_ms: 0,
-            })
-        );
-
-        let conn = db.conn.clone();
-        tokio::task::spawn_blocking(move || {
-            let conn = conn.lock().unwrap();
-            assert_eq!(schema_version(&conn), SCHEMA_VERSION);
-            let columns = account_columns(&conn);
-            assert!(
-                !columns.iter().any(|c| c == "allow_taskwarrior"),
-                "{columns:?}"
-            );
-            let mut stmt = conn
-                .prepare("SELECT id, token_hash, scopes FROM sessions ORDER BY id")
-                .unwrap();
-            let rows: Vec<(i64, String, String)> = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-                .unwrap()
-                .collect::<rusqlite::Result<_>>()
-                .unwrap();
-            let all = "account:read devices:write pair sync tokens:write".to_string();
-            assert_eq!(
-                rows,
-                [
-                    (5, "hash-device".to_string(), all.clone()),
-                    (6, "hash-token".to_string(), "sync".to_string()),
-                    (7, "hash-decoy".to_string(), all),
-                ]
-            );
-        })
-        .await
-        .unwrap();
-    }
-
-    #[test]
-    fn v3_refuses_a_format_1_account() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("velvet-server.sqlite3");
-        v2_database(&path, 1);
-        let err = Db::open(&path).err().expect("refused").to_string();
-        assert!(err.contains("key format 1"), "{err}");
-        assert!(err.contains("0.4"), "{err}");
-
-        // Nothing changed: the transaction rolled back.
-        let conn = Connection::open(&path).unwrap();
-        assert_eq!(schema_version(&conn), 2);
-        assert!(
-            account_columns(&conn)
-                .iter()
-                .any(|c| c == "allow_taskwarrior")
-        );
-        let scopes: String = conn
-            .query_row("SELECT scopes FROM sessions WHERE id = 6", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(scopes, "sync taskwarrior");
-    }
-
-    #[tokio::test]
-    async fn upgrade_from_4_adds_push_keys_and_drops_registrations() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("velvet-server.sqlite3");
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(&format!(
-                "PRAGMA foreign_keys = OFF;
-                 {SCHEMA_V1}{SCHEMA_V2}{SCHEMA_V3}{SCHEMA_V4}
-                 CREATE TABLE schema_version (version INTEGER NOT NULL);
-                 INSERT INTO schema_version (version) VALUES (4);
-                 INSERT INTO registrations
-                     (account_id, session_id, transport, endpoint, updated_at, seq)
-                     VALUES (1, 1, 'unifiedpush', 'https://push.example.com/x', 0, 1);"
-            ))
-            .unwrap();
-        }
-        let db = Db::open(&path).unwrap();
-        let conn = db.conn.clone();
-        tokio::task::spawn_blocking(move || {
-            let conn = conn.lock().unwrap();
-            assert_eq!(schema_version(&conn), 5);
-            let regs: i64 = conn
-                .query_row("SELECT COUNT(*) FROM registrations", [], |r| r.get(0))
-                .unwrap();
-            assert_eq!(regs, 0);
-            // The new columns and table are there.
-            conn.execute("SELECT p256dh, auth FROM registrations", [])
-                .unwrap();
-            conn.execute("SELECT name, value FROM server_keys", [])
-                .unwrap();
-        })
-        .await
-        .unwrap();
     }
 
     #[tokio::test]
@@ -2449,50 +2169,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upgrade_from_3_gives_every_account_a_distinct_uid() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("velvet-server.sqlite3");
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(&format!(
-                "{SCHEMA_V1}{SCHEMA_V2}{SCHEMA_V3}
-                 CREATE TABLE schema_version (version INTEGER NOT NULL);
-                 INSERT INTO schema_version (version) VALUES (3);
-                 INSERT INTO accounts (id, email, password_hash, client_id, key_format, created_ms)
-                     VALUES (1, 'ana@example.com', 'h', '{}', 2, 0),
-                            (2, 'bo@example.com', 'h', '{}', 2, 0);",
-                client(1),
-                client(2),
-            ))
-            .unwrap();
-        }
-        let db = Db::open(&path).unwrap();
-        let a = db.account_by_id(1).await.unwrap().expect("ana");
-        let b = db.account_by_id(2).await.unwrap().expect("bo");
-        assert_ne!(a.uid, b.uid);
-        assert_eq!(a.uid.get_version_num(), 4);
-        let conn = db.conn.clone();
-        tokio::task::spawn_blocking(move || {
-            let conn = conn.lock().unwrap();
-            assert_eq!(schema_version(&conn), SCHEMA_VERSION);
-            let names = |kind: &str| -> Vec<String> {
-                let mut stmt = conn
-                    .prepare("SELECT name FROM sqlite_master WHERE type = ?1")
-                    .unwrap();
-                stmt.query_map([kind], |r| r.get::<_, String>(0))
-                    .unwrap()
-                    .collect::<rusqlite::Result<_>>()
-                    .unwrap()
-            };
-            assert!(!names("index").contains(&"sessions_decoy".to_string()));
-            assert!(names("index").contains(&"accounts_uid".to_string()));
-            assert!(names("table").contains(&"pending_purges".to_string()));
-        })
-        .await
-        .unwrap();
-    }
-
-    #[tokio::test]
     async fn new_accounts_get_a_uid() {
         let db = Db::in_memory().unwrap();
         let a = account(&db, "ana@example.com", 1).await;
@@ -2503,48 +2179,34 @@ mod tests {
         assert_eq!(again.uid, a.uid);
     }
 
-    #[tokio::test]
-    async fn v1_database_climbs_to_v3() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("velvet-server.sqlite3");
-        {
+    #[test]
+    fn older_schemas_are_refused_and_left_unchanged() {
+        // 0: tables, but no version.
+        for version in 0..SCHEMA_VERSION {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("velvet-server.sqlite3");
             let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(&format!(
-                "{SCHEMA_V1}
-                 CREATE TABLE schema_version (version INTEGER NOT NULL);
-                 INSERT INTO schema_version (version) VALUES (1);
-                 INSERT INTO accounts (id, email, password_hash, client_id, key_format, created_ms)
-                     VALUES (1, 'ana@example.com', 'h', '{}', 2, 0);
-                 INSERT INTO sessions
-                     (id, account_id, token_hash, kind, name, scopes, created_ms, last_used_ms)
-                     VALUES (5, 1, 'hash-token', 'token', 'agent', 'sync taskwarrior', 0, 0);",
-                client(1),
-            ))
+            conn.execute_batch(
+                "CREATE TABLE accounts (id INTEGER PRIMARY KEY, email TEXT NOT NULL);
+                 INSERT INTO accounts VALUES (1, 'ana@example.com');",
+            )
             .unwrap();
-        }
-        let db = Db::open(&path).unwrap();
-        let a = db.account_by_id(1).await.unwrap().expect("the account");
-        assert_eq!(a.client_id, client(1));
-        let sessions = db.sessions(1).await.unwrap();
-        assert_eq!(
-            sessions
-                .iter()
-                .map(|s| (s.id, s.scopes))
-                .collect::<Vec<_>>(),
-            [(5, Scopes::SYNC)]
-        );
-        let conn = db.conn.clone();
-        tokio::task::spawn_blocking(move || {
-            let conn = conn.lock().unwrap();
-            assert_eq!(schema_version(&conn), SCHEMA_VERSION);
-            assert!(
-                !account_columns(&conn)
-                    .iter()
-                    .any(|c| c == "allow_taskwarrior")
+            if version > 0 {
+                conn.execute_batch(&format!(
+                    "CREATE TABLE schema_version (version INTEGER NOT NULL);
+                     INSERT INTO schema_version (version) VALUES ({version});"
+                ))
+                .unwrap();
+            }
+            drop(conn);
+            let before = std::fs::read(&path).unwrap();
+            let err = Db::open(&path).err().expect("refused");
+            assert_eq!(
+                err.to_string(),
+                "this database is from a release before 0.7.0; start 0.14.0 once, then this version"
             );
-        })
-        .await
-        .unwrap();
+            assert!(std::fs::read(&path).unwrap() == before, "version {version}");
+        }
     }
 
     #[test]

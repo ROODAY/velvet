@@ -123,6 +123,9 @@ pub mod testing {
 /// File name of the database inside `DATA_DIR`.
 pub const DB_FILE: &str = "velvet-server.sqlite3";
 
+/// The accounts database's name in Prio, before 0.8.0.
+const OLD_DB_FILE: &str = "prio-server.sqlite3";
+
 /// A configured velvet-server: its databases, the sync core and its pusher.
 #[derive(Clone)]
 pub struct VelvetServer {
@@ -285,12 +288,15 @@ impl VelvetServer {
         cfg.check()?;
         std::fs::create_dir_all(&cfg.data_dir)
             .map_err(|e| format!("creating DATA_DIR failed: {e}"))?;
-        match accounts::db::rename_legacy_db(&cfg.data_dir) {
-            Ok(true) => info!("renamed the Prio database to {DB_FILE}"),
-            Ok(false) => {}
-            Err(e) => return Err(format!("renaming the old database failed: {e}")),
+        let db_path = cfg.data_dir.join(DB_FILE);
+        // Going on would make an empty database beside the old one.
+        if !db_path.exists() && cfg.data_dir.join(OLD_DB_FILE).exists() {
+            return Err(format!(
+                "DATA_DIR has only {OLD_DB_FILE}, a database from before 0.8.0; \
+                 start 0.14.0 once, then this version"
+            ));
         }
-        let db = accounts::db::Db::open(&cfg.data_dir.join(DB_FILE))
+        let db = accounts::db::Db::open(&db_path)
             .map_err(|e| format!("opening the database failed: {e}"))?;
         let store = push_store::Store::new(&db);
         let sync_storage = SyncStorage::open(&cfg.data_dir)
@@ -614,6 +620,23 @@ mod tests {
             "no address"
         );
         assert_eq!(redact_recipient("x", ""), "x");
+    }
+
+    #[test]
+    fn a_database_under_the_old_name_is_refused_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join(OLD_DB_FILE);
+        std::fs::write(&old, "old").unwrap();
+        let mut cfg = Config::new(dir.path().to_path_buf());
+        cfg.web_url = "http://web.test".to_string();
+        let err = VelvetServer::new(cfg.clone()).err().expect("refused");
+        assert!(err.contains("start 0.14.0 once"), "{err}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        // Beside a current database it is ignored.
+        accounts::db::Db::open(&dir.path().join(DB_FILE)).unwrap();
+        VelvetServer::new(cfg).unwrap();
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "old");
     }
 
     #[test]

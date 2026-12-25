@@ -3,7 +3,7 @@
 Run on 2026-12-13 (plan 6, Task 12), on throwaway data only: a throwaway
 account on a local velvet-server in WSL Docker, on a named volume made for the
 run, and temporary CLI data dirs. It follows
-[Upgrading from 0.4](../self-hosting.md#upgrading-from-04) and records what
+[Upgrading from 0.4](https://github.com/porplehq/velvet/blob/v0.14.0/docs/self-hosting.md#upgrading-from-04) and records what
 happened.
 
 ## Builds

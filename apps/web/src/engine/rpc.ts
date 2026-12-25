@@ -128,7 +128,8 @@ export const hasTaskwarrior = (sessions: SessionInfo[]) => sessions.some((s) => 
 export type TaskwarriorSetup = { settings: { server_url: string; client_id: string; encryption_secret: string }; tokenId: number };
 
 export type Request = { id: number } & (
-  | { op: "exec"; command: Command }
+  /** `taskId`: the id an AddTask gives its task; adding it again does nothing. */
+  | { op: "exec"; command: Command; taskId?: string }
   | { op: "lists" }
   | { op: "listView"; key: ListKey }
   | { op: "allTasks"; keys: ListKey[] }

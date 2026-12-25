@@ -62,6 +62,15 @@ describe("waiting edits", () => {
     expect(s.kv.data.has("waitingEdits")).toBe(false);
   });
 
+  it("an add keeps the id its page gave it", async () => {
+    const s = setup();
+    expect(await s.edits.run(add("a"), "page")).toBe("page a");
+    s.hold();
+    void s.edits.run(add("b"), "page2");
+    await flush();
+    expect(s.kv.data.get("waitingEdits")).toEqual([{ command: add("b"), taskId: "page2" }]);
+  });
+
   it("the next start runs what was left, in order and with the same task id", async () => {
     const first = setup();
     first.hold();

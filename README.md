@@ -58,7 +58,7 @@ echo "VELVET_DOMAIN=tasks.example.com" > .env
 docker compose up -d
 ```
 
-Create your account with `docker compose exec server velvet-server admin create-user you@example.com`, open the link it prints to set a password, then open `https://tasks.example.com` and choose **Sign in**. On other devices choose **Sign in** or **Set up with a code** (from **Settings → Account and devices → Set up another device**). The [self-hosting guide](docs/self-hosting.md) covers signup modes, email, adding devices, backups, upgrades, [upgrading from 0.4](docs/self-hosting.md#upgrading-from-04) and [Taskwarrior](docs/self-hosting.md#taskwarrior).
+Create your account with `docker compose exec server velvet-server admin create-user you@example.com`, open the link it prints to set a password, then open `https://tasks.example.com` and choose **Sign in**. On other devices choose **Sign in** or **Set up with a code** (from **Settings → Account and devices → Set up another device**). The [self-hosting guide](docs/self-hosting.md) covers signup modes, email, adding devices, backups, [upgrades](docs/self-hosting.md#upgrades) and [Taskwarrior](docs/self-hosting.md#taskwarrior).
 
 ### Android
 

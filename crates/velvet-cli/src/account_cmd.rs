@@ -359,13 +359,10 @@ fn pick_key(
         let parsed = parse_key(text).map_err(|e| {
             // A pairing code pasted where the key goes: the core says so,
             // the CLI says what to run.
-            let text = text.trim();
             let pair = text
+                .trim()
                 .get(..SCHEME.len())
-                .is_some_and(|p| p.eq_ignore_ascii_case(SCHEME))
-                || text
-                    .get(..7)
-                    .is_some_and(|p| p.eq_ignore_ascii_case("prio://"));
+                .is_some_and(|p| p.eq_ignore_ascii_case(SCHEME));
             if pair {
                 anyhow!("{e}. Run `velvet join <code>` instead.")
             } else {
@@ -1824,27 +1821,11 @@ pub async fn taskwarrior(dir: &Path, json: bool, print: bool, yes: bool) -> Resu
         let text = std::fs::read_to_string(p)
             .map_err(|e| anyhow!("cannot read {}: {:?}", p.display(), e.kind()))?;
         included = taskrc::has_include(&text, &line);
-        // Prio 0.7's include points at a folder the upgrade moved: it is
-        // replaced in place, not left beside the new one.
-        let question = match taskrc::prio_include(&text) {
-            Some(old) => Some(format!(
-                "Replace the old Prio line `{old}` in {} with this line?",
-                p.display()
-            )),
-            None if included => None,
-            None => Some(format!("Add this line to {}?", p.display())),
-        };
-        if let Some(question) = question
-            && (yes || (!json && prompt::ask_about(&question, &line).unwrap_or(false)))
-        {
+        let question = format!("Add this line to {}?", p.display());
+        if !included && (yes || (!json && prompt::ask_about(&question, &line).unwrap_or(false))) {
             taskrc::replace(p, &taskrc::with_include(&text, &line))?;
             changed = true;
             included = true;
-        } else if let Some(old) = taskrc::prio_include(&text) {
-            eprintln!(
-                "{} still has `{old}`. Taskwarrior won't run until that line is removed.",
-                p.display()
-            );
         }
     }
     if json {

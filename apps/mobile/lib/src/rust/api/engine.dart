@@ -74,18 +74,6 @@ ReminderSetDto reminderSet({
   allDayMinutes: allDayMinutes,
 );
 
-/// Reminders firing in `[from_ms, to_ms]`; all-day tasks fire at
-/// `all_day_minutes` past local midnight when given.
-List<ReminderDto> reminders({
-  required PlatformInt64 fromMs,
-  required PlatformInt64 toMs,
-  int? allDayMinutes,
-}) => RustLib.instance.api.crateApiEngineReminders(
-  fromMs: fromMs,
-  toMs: toMs,
-  allDayMinutes: allDayMinutes,
-);
-
 BigInt revision() => RustLib.instance.api.crateApiEngineRevision();
 
 /// Streams the engine revision after every change. The Dart side subscribes
