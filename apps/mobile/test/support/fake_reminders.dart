@@ -57,6 +57,7 @@ class FakeNotifier implements Notifier {
     int everyMinutes, {
     required bool exact,
   }) async {
+    if (stopArming) throw StateError('stopped');
     repeating.removeWhere((r) => r.id == id);
     repeating.add(Repeating(id, title, payload, startUtc, everyMinutes, exact));
   }
@@ -73,6 +74,9 @@ class FakeNotifier implements Notifier {
 
   /// Ids in the shade: shown (or fired natively, see [fire]) and not cancelled.
   final Set<int> posted = {};
+
+  /// Makes arming throw, as if Android stopped the app there.
+  bool stopArming = false;
 
   /// Makes `show` throw for a title, to test one failure not stopping a replan.
   String? failShowFor;
@@ -105,8 +109,10 @@ class FakeNotifier implements Notifier {
     DateTime atUtc, {
     required bool exact,
     required bool allDay,
-  }) async =>
-      pending.add(Scheduled(id, title, body, payload, atUtc, exact, allDay));
+  }) async {
+    if (stopArming) throw StateError('stopped');
+    pending.add(Scheduled(id, title, body, payload, atUtc, exact, allDay));
+  }
 
   @override
   Future<void> cancelAll() async {
