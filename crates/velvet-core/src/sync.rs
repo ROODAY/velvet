@@ -351,7 +351,18 @@ async fn check_key_on(server: &mut dyn Server) -> Result<KeyCheck> {
     match server.get_child_version(Uuid::nil()).await {
         Ok(GetVersionResult::Version { .. }) => return Ok(KeyCheck::Unlocks),
         Ok(GetVersionResult::NoSuchVersion) => {}
-        Err(taskchampion::Error::Server(s)) if http_status(&s) == Some(410) => {}
+        Err(e) if is_gone(&e) => {
+            if server.get_snapshot().await.map_err(key_error)?.is_some() {
+                return Ok(KeyCheck::Unlocks);
+            }
+            // Only the end of a history: its first version tells.
+            return match server.get_child_version(FIRST_VERSION).await {
+                Ok(GetVersionResult::Version { .. }) => Ok(KeyCheck::Unlocks),
+                Ok(GetVersionResult::NoSuchVersion) => Ok(KeyCheck::NoData),
+                Err(e) if is_gone(&e) => Ok(KeyCheck::NoData),
+                Err(e) => Err(key_error(e)),
+            };
+        }
         Err(e) => return Err(key_error(e)),
     }
     match server.get_snapshot().await {
@@ -525,6 +536,20 @@ impl GuardedServer {
 #[error("this server has no versions for this account")]
 struct NoAccount;
 
+/// The server has only the end of the account's history, and this device can't
+/// fill in the rest.
+#[derive(Debug, thiserror::Error)]
+#[error("{INCOMPLETE}")]
+struct Incomplete;
+
+pub const INCOMPLETE: &str =
+    "The server doesn't have all your tasks yet. Sync the device you used last, then try again.";
+
+/// Whether `e` says [`INCOMPLETE`] (a `HistoryMismatch`).
+pub fn is_incomplete(e: &VelvetError) -> bool {
+    matches!(e, VelvetError::HistoryMismatch(m) if m.contains(INCOMPLETE))
+}
+
 type TcResult<T> = std::result::Result<T, taskchampion::Error>;
 
 #[async_trait::async_trait(?Send)]
@@ -575,10 +600,19 @@ impl Server for GuardedServer {
                 }
                 // A server without that route.
                 Err(taskchampion::Error::ServerUnimplemented) => {}
+                Err(e) if is_gone(&e) => {
+                    return Err(taskchampion::Error::Other(Incomplete.into()));
+                }
                 Err(e) => return Err(e),
             }
         }
-        self.inner.get_child_version(parent_version_id).await
+        match self.inner.get_child_version(parent_version_id).await {
+            // Asked for by a device with nothing, and there is no snapshot.
+            Err(e) if parent_version_id.is_nil() && is_gone(&e) => {
+                Err(taskchampion::Error::Other(Incomplete.into()))
+            }
+            got => got,
+        }
     }
 
     async fn add_snapshot(&mut self, version_id: VersionId, snapshot: Snapshot) -> TcResult<()> {
@@ -601,7 +635,11 @@ pub(crate) const FIRST_VERSION: VersionId = Uuid::max();
 
 /// Whether `e` is the `410` of a version the server doesn't know.
 pub(crate) fn is_gone(e: &taskchampion::Error) -> bool {
-    matches!(e, taskchampion::Error::Server(s) if http_status(s) == Some(410))
+    match e {
+        taskchampion::Error::Server(s) => http_status(s) == Some(410),
+        taskchampion::Error::Other(a) => a.chain().any(|c| c.is::<Incomplete>()),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -775,14 +813,7 @@ fn classify(e: &taskchampion::Error) -> Kind {
                     404 if client_route(s).is_some() => Kind::UnknownAccount,
                     // The server has versions for this account, but none
                     // after this replica's base: another history.
-                    // For the latest version: only the end of a history.
-                    410 if matches!(
-                        client_route(s),
-                        Some("get-child-version" | "latest-version-id")
-                    ) =>
-                    {
-                        Kind::HistoryMismatch
-                    }
+                    410 if client_route(s) == Some("get-child-version") => Kind::HistoryMismatch,
                     404 | 429 | 500..=599 => Kind::Unreachable,
                     _ => Kind::Other,
                 }
@@ -796,6 +827,9 @@ fn classify(e: &taskchampion::Error) -> Kind {
         Error::Other(a) => {
             if a.chain().any(|c| c.is::<NoAccount>()) {
                 return Kind::UnknownAccount;
+            }
+            if a.chain().any(|c| c.is::<Incomplete>()) {
+                return Kind::HistoryMismatch;
             }
             // `Replica::sync` wraps the underlying error with context, so look
             // for a TaskChampion error inside the chain first.

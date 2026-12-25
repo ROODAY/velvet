@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CircularProgress, IconButton, Tooltip } from "@mui/material";
 import { localTz, relativeTime } from "../lib/dateLabels";
 import type { SyncState } from "../engine/rpc";
+import { SERVER_INCOMPLETE } from "../engine/signin";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { Icon } from "./Icon";
 
@@ -32,6 +33,8 @@ export function syncText(s: SyncState, nowMs: number): string {
       return "Update Velvet to keep syncing";
     case "moved":
       return "Velvet's server has moved. Reload this page to follow it.";
+    case "server_incomplete":
+      return SERVER_INCOMPLETE;
     case "history_mismatch":
       return "This server's tasks don't match this device's. Choose which to keep.";
     case "upload_pending":
@@ -50,6 +53,7 @@ export const syncNeedsAction = (s: SyncState): boolean => {
     case "rejected":
     case "unknown_account":
     case "history_mismatch":
+    case "server_incomplete":
     case "upload_pending":
     case "signed_out":
     case "email_unconfirmed":

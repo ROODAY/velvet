@@ -49,7 +49,8 @@ export type SignInDeps = {
   probeSession(cfg: SessionConfig): Promise<ServerProbe>;
   checkSessionKey(cfg: SessionConfig): Promise<"unlocks" | "no_data">;
   checkJoinSession(cfg: SessionConfig, last: string | null): Promise<JoinCheck>;
-  joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<unknown>;
+  /** Resolves to how many changes the server had lost and this device put back. */
+  joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<number>;
   rejoin(cfg: SessionConfig): Promise<Replayed>;
   uploadSession(cfg: SessionConfig): Promise<unknown>;
   pendingUpload(): Promise<string | null>;
@@ -71,9 +72,17 @@ export function changesLeftOut(n: number): string {
     : `${n} changes from this device weren't added: the account has newer versions, or deleted them.`;
 }
 
-/** What a rejoin did with this device's changes, in words; null when there is nothing to say. */
-export function changesReport({ applied = 0, leftOut = 0 }: { applied?: number; leftOut?: number }): string | null {
-  const said = [...(applied > 0 ? [changesAdded(applied)] : []), ...(leftOut > 0 ? [changesLeftOut(leftOut)] : [])];
+/** "The server was missing N changes": what this device put back. */
+export function changesPutBack(n: number): string {
+  return n === 1 ? "The server was missing 1 change. This device put it back." : `The server was missing ${n} changes. This device put them back.`;
+}
+
+/** The server has only part of the account's tasks, and this device can't fill in the rest. */
+export const SERVER_INCOMPLETE = "The server doesn't have all your tasks yet. Sync the device you used last, then try again.";
+
+/** What a sync did with this device's changes, in words; null when there is nothing to say. */
+export function changesReport({ applied = 0, leftOut = 0, putBack = 0 }: { applied?: number; leftOut?: number; putBack?: number }): string | null {
+  const said = [...(applied > 0 ? [changesAdded(applied)] : []), ...(leftOut > 0 ? [changesLeftOut(leftOut)] : []), ...(putBack > 0 ? [changesPutBack(putBack)] : [])];
   return said.length > 0 ? said.join(" ") : null;
 }
 
@@ -356,11 +365,8 @@ export function createSignIn(deps: SignInDeps) {
   async function mode(p: Pending): Promise<SignInStep> {
     const id = p.signed.client_id;
     const last = p.cleared ? null : await lastClientId();
-    if (last === id) {
-      // This replica synced this account before: a server without its data needs the upload, not a sync.
-      if (p.found === "no_data") return { step: "upload" };
-      return join(p, null);
-    }
+    // This replica synced this account before: what the server lost since, it puts back.
+    if (last === id) return join(p, null);
     const rotated = p.before !== null && p.before.clientId !== id && (await sameAccount(p));
     if (rotated) return join(p, "Rejoin");
     const here = await syncedHere(p, last);
@@ -375,13 +381,15 @@ export function createSignIn(deps: SignInDeps) {
     const cfg = cfgOf(p);
     const last = p.cleared ? null : await lastClientId();
     let replayed: Replayed = { applied: 0, leftOut: 0 };
+    let putBack = 0;
     try {
       if (mode === "upload") await deps.uploadSession(cfg);
       else if (mode === "Rejoin") replayed = await deps.rejoin(cfg);
-      else await deps.joinSession(cfg, last, mode);
+      else putBack = await deps.joinSession(cfg, last, mode);
     } catch (e) {
       const body = toErrorBody(e);
       if (body.code === "other_tasks") return { step: "question", recommendRejoin: false, rejoin: false };
+      if (body.code === "incomplete") throw coreError("invalid_input", SERVER_INCOMPLETE);
       if (body.code === "no_tasks" || body.kind === "unknown_account") return { step: "upload" };
       if (body.kind === "history_mismatch") return { step: "question", recommendRejoin: true, rejoin: true };
       if (body.code === "choose_join") return { step: "question", recommendRejoin: await recommendRejoin(p, last), rejoin: last !== null };
@@ -392,7 +400,7 @@ export function createSignIn(deps: SignInDeps) {
       throw e;
     }
     await store(p, true);
-    return { step: "done", applied: replayed.applied, leftOut: replayed.leftOut };
+    return { step: "done", applied: replayed.applied, leftOut: replayed.leftOut, ...(putBack > 0 && { putBack }) };
   }
 
   /** Rule 8: stores the sign-in, the session last; then deletes a stale 0.3.x key and settles a pending key. */

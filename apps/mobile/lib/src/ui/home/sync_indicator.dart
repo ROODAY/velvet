@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../account/signin.dart' show serverIncompleteText;
 import '../../state/settings.dart';
 import '../../state/sync_controller.dart';
 import '../../util/date_labels.dart';
@@ -17,6 +18,7 @@ String syncText(SyncStatus status, {String? pendingUpload}) => switch (status) {
   SyncStatus.rejected => "The server refused this device's sync.",
   SyncStatus.unknownAccount => 'This server has no tasks for your account.',
   SyncStatus.historyMismatch => historyMismatchText,
+  SyncStatus.serverIncomplete => serverIncompleteText,
   SyncStatus.uploadPending => uploadPendingText(pendingUpload),
   SyncStatus.error => "Couldn't sync",
   SyncStatus.signedOut => 'Signed out. Sign in again to keep syncing.',
@@ -36,6 +38,7 @@ bool needsAction(SyncStatus status) => switch (status) {
   SyncStatus.rejected ||
   SyncStatus.unknownAccount ||
   SyncStatus.historyMismatch ||
+  SyncStatus.serverIncomplete ||
   SyncStatus.uploadPending ||
   SyncStatus.error ||
   SyncStatus.signedOut ||

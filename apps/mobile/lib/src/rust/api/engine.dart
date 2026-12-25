@@ -94,7 +94,8 @@ BigInt revision() => RustLib.instance.api.crateApiEngineRevision();
 Stream<BigInt> watchChanges() =>
     RustLib.instance.api.crateApiEngineWatchChanges();
 
-/// Syncs through the session in `cfg`.
+/// Syncs through the session in `cfg`, of the account this device last synced
+/// with.
 Future<SyncResultDto> syncSession({required SessionConfigDto cfg}) =>
     RustLib.instance.api.crateApiEngineSyncSession(cfg: cfg);
 

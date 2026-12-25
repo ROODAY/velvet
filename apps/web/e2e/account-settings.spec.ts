@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Browser, Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { AccountState, DeviceMode, SessionInfo, SignInStep, SyncState } from "../src/engine/rpc";
-import { TEST_PASSWORD, expect, freePort, openApp, purgeSyncData, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
+import { TEST_PASSWORD, expect, forgetLastVersion, freePort, openApp, purgeSyncData, readSetting, routeSync, signUp, spawnVelvetServer, test, writeSettings } from "./fixtures";
 import { startSmtpSink } from "./smtpSink";
 
 const NEW_PASSWORD = "another long password for this test";
@@ -404,36 +404,20 @@ test("settings' local panel hides create account when signup is closed", async (
 // ---- what Settings offers when the server's tasks and this device's don't line up ----
 
 const MISMATCH = "This server's tasks don't match this device's. Choose which to keep.";
-const NO_TASKS = "This server has no tasks for your account.";
 const CHANGES_ADDED = /^(1 change from this device was|\d+ changes from this device were) added after the key change\.$/;
 
 /**
- * Makes the server answer this page's syncs as another history would (`410` to `get-child-version`), until the
- * returned function puts it back. Turn it off before choosing an offer: the offers sync too.
- */
-async function divergedHistory(page: Page): Promise<() => Promise<void>> {
-  const pattern = "**/sync/s/**/get-child-version/**";
-  await page.route(pattern, (r) => r.fulfill({ status: 410, body: "" }));
-  return () => page.unroute(pattern);
-}
-
-/**
- * Adds a task while the history is diverged, and waits for the sync the app runs by itself 2 s after an edit
- * (`EDIT_SYNC_DELAY_MS` in core.ts). Left pending, it could run once the history is back and upload the task before the
- * test picks an offer.
+ * Adds a task on a device whose tasks last synced with another account, so what to keep is the person's choice. The
+ * offers record the right account again.
  */
 async function addDiverged(page: Page, title: string): Promise<void> {
-  const start = Date.now();
-  // The edit comes after `start`, so its sync can't be earlier than this; one an earlier edit left is.
-  const editSync = page.waitForRequest((r) => r.url().includes("/get-child-version/") && Date.now() - start >= 2000);
+  await writeSettings(page, { lastClientId: randomUUID() });
   await add(page, title);
-  await editSync;
   expect((await sync(page)).status).toBe("history_mismatch");
 }
 
 test("a history mismatch: use the server's tasks after a confirmation", async ({ freshPage: page }) => {
   await signedUpWithTask(page, "Shared");
-  const off = await divergedHistory(page);
   await addDiverged(page, "Unsynced");
   const dialog = await openSettings(page);
   await expect(dialog.getByText(MISMATCH)).toBeVisible();
@@ -451,7 +435,6 @@ test("a history mismatch: use the server's tasks after a confirmation", async ({
   await expect(taskTitle(page, "Unsynced")).toBeVisible();
   // Confirm replaces this device's tasks with the server's.
   await dialog.getByRole("button", { name: "Use the server's tasks" }).click();
-  await off();
   await confirm.getByRole("button", { name: "Replace this device's tasks" }).click();
   await expect(dialog.getByText(/^Synced /)).toBeVisible({ timeout: 15_000 });
   await expect(dialog.getByRole("button", { name: "Use the server's tasks" })).toHaveCount(0);
@@ -463,19 +446,15 @@ test("a history mismatch: use the server's tasks after a confirmation", async ({
 test("a history mismatch: merge, or add this device's changes and say how many", async ({ freshPage: page }) => {
   test.setTimeout(90_000);
   await signedUpWithTask(page, "Shared");
-  let off = await divergedHistory(page);
   await addDiverged(page, "Merged in");
   const dialog = await openSettings(page);
   await expect(dialog.getByText(MISMATCH)).toBeVisible();
-  await off();
   await dialog.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(dialog.getByText(/^Synced /)).toBeVisible({ timeout: 15_000 });
   await expect(dialog.getByRole("button", { name: "Merge", exact: true })).toHaveCount(0);
 
-  off = await divergedHistory(page);
   await addDiverged(page, "Added on top");
   await expect(dialog.getByText(MISMATCH)).toBeVisible();
-  await off();
   await dialog.getByRole("button", { name: "Add this device's changes" }).click();
   await expect(page.getByText(CHANGES_ADDED)).toBeVisible({ timeout: 15_000 });
   await expect(dialog.getByText(/^Synced /)).toBeVisible();
@@ -491,26 +470,29 @@ test("a history mismatch: merge, or add this device's changes and say how many",
   }
 });
 
-test("a server without the account's tasks offers the upload", async ({ freshPage: page, sharedServer }) => {
+test("a device puts back what the server lost, and says so", async ({ freshPage: page, sharedServer }) => {
   test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with VELVET_SYNC_TARGET)");
+  test.setTimeout(90_000);
   await signedUpWithTask(page, "Kept here");
   const { clientId } = (await account(page))!;
-  // The server lost the account's tasks (say, restored without them); the account itself is fine.
+  await add(page, "After the backup");
+  expect((await sync(page)).status).toBe("idle");
+  // An older backup: this device has a change that the server doesn't.
+  forgetLastVersion(sharedServer.dataDir!, clientId);
+  expect((await sync(page)).status).toBe("idle");
+  await expect(page.getByText("The server was missing 1 change. This device put it back.")).toBeVisible();
+
+  // All of the account's tasks are gone.
   purgeSyncData(sharedServer.dataDir!, clientId);
   await add(page, "After the loss");
-  expect((await sync(page)).status).toBe("unknown_account");
-  await expect(page.getByRole("button", { name: NO_TASKS })).toBeVisible();
-  const dialog = await openSettings(page);
-  await expect(dialog.getByText(NO_TASKS)).toBeVisible();
-  await dialog.getByRole("button", { name: "Upload this device's tasks" }).click();
-  await expect(dialog.getByText(/^Synced /)).toBeVisible({ timeout: 15_000 });
-  await expect(dialog.getByRole("button", { name: "Upload this device's tasks" })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Close" }).click();
+  expect((await sync(page)).status).toBe("idle");
+  await expect(page.getByText(/^The server was missing \d+ changes\. This device put them back\.$/)).toBeVisible();
+  expect((await sync(page)).putBack).toBeUndefined();
 
-  // The account has them again: a new device sees both.
+  // The account has them again: a new device sees them all.
   const b = await pairedDevice(page);
   try {
-    for (const t of ["Kept here", "After the loss"]) await expect(taskTitle(b, t)).toBeVisible({ timeout: 15_000 });
+    for (const t of ["Kept here", "After the backup", "After the loss"]) await expect(taskTitle(b, t)).toBeVisible({ timeout: 15_000 });
   } finally {
     await b.context().close();
   }
@@ -528,13 +510,20 @@ test("an unfinished upload elsewhere offers the server's tasks", async ({ freshP
       await route.fulfill({ response: await route.fetch({ url: second.url + u.pathname.replace(/^\/sync2/, "") + u.search }) });
     });
 
+    // As a device whose key was replaced there: a server without the account's tasks then asks for the upload.
+    const server2 = new URL("/sync2", page.url()).href;
+    const [mine, server] = [await readSetting(page, "account"), await readSetting(page, "server")];
+    await writeSettings(page, { account: { ...(mine as object), clientId: randomUUID() }, server: server2, lastClientId: randomUUID() });
     // A sign-in there (the worker's own op; this device keeps its account until one finishes) starts the upload of
     // this device's tasks, and the upload fails midway.
-    const server2 = new URL("/sync2", page.url()).href;
-    const step = await page.evaluate(({ server, email, password }) => window.__velvet!.call<SignInStep>({ op: "login", server, email, password }), { server: server2, email, password: TEST_PASSWORD });
+    const key = (await readSetting(page, "encryptionKey")) as string;
+    secrets.push(key);
+    let step = await page.evaluate(({ server, email, password }) => window.__velvet!.call<SignInStep>({ op: "login", server, email, password }), { server: server2, email, password: TEST_PASSWORD });
+    if (step.step === "words") step = await page.evaluate(() => window.__velvet!.call<SignInStep>({ op: "signInContinue", choice: "words_saved" }));
     expect(step.step).toBe("upload");
     await page.route("**/sync2/s/**/add-*/**", (r) => r.fulfill({ status: 500, body: "" }));
     await expect(page.evaluate(() => window.__velvet!.call({ op: "signInContinue", choice: "upload" }))).rejects.toThrow();
+    await writeSettings(page, { account: mine, server });
     expect(await account(page)).toMatchObject({ email, server: new URL("/sync", page.url()).href });
 
     // The account's own server: its sync waits on the unfinished upload.

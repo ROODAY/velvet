@@ -468,7 +468,7 @@ void main() {
     r.engine.answer('uploadSession', (FakeCall _) {
       unawaited(r.sync.syncNow());
       syncsDuring = r.engine.callsTo('syncSession').length;
-      return const SyncResultDto(changed: true);
+      return const SyncResultDto(changed: true, putBack: 0);
     });
     await r.service.uploadSession();
     expect(r.engine.callsTo('syncSession'), isEmpty);
@@ -482,7 +482,7 @@ void main() {
     final gate = Completer<void>();
     r.engine.answer('uploadSession', (FakeCall _) async {
       await gate.future;
-      return const SyncResultDto(changed: false);
+      return const SyncResultDto(changed: false, putBack: 0);
     });
     final first = r.service.uploadSession();
     await settle();

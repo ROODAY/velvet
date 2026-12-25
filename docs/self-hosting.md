@@ -197,14 +197,9 @@ The `chown` line gives the files to the user velvet-server runs as (uid 65532).
 A restore takes the server back to the moment of the backup, so back up
 regularly (a nightly cron job is enough). After a restore:
 
-- devices that last synced **before** the backup carry on and upload what they
-  have;
-- a device that synced **after** the backup can't sync any more (the CLI
-  reports `410 Gone`). Set it up again as a new device and sign in again: on the
-  CLI use a new data folder (`--data`), in a browser clear the site's data for
-  your domain, on Android clear the app's storage. Changes that only that
-  device had since the backup are lost, so export them first if you need them
-  (web: **Settings → Data → Export**).
+- each Velvet device puts back what the server lost and that device still has,
+  the next time it syncs. When two devices changed the same thing, the later
+  change stays. A change that was only on a device you no longer have is lost;
 - an account created after the backup is gone, and so are sessions that
   signed in after it. Those devices sign in again.
 
@@ -660,8 +655,14 @@ replacement. Sign in again. Its tasks and key are still on the device.
 `VELVET_SMTP_FROM` in `.env` and `docker compose logs server`. You can always
 make a link yourself: `admin create-user` and `admin reset-link` print one.
 
-**An error ending in `410 Gone`.** The server was restored from a backup older
-than this device's last sync. See [Backups](#backups).
+**Taskwarrior stops with an error ending in `410 Gone`.** The server was
+restored from a backup older than Taskwarrior's last sync. Its tasks are still
+on that computer. Velvet's own apps carry on by themselves: see
+[Backups](#backups).
+
+**"The server doesn't have all your tasks yet."** The server lost the account's
+tasks, and so far only Taskwarrior has synced again. Sync a Velvet device that
+had them; the message then goes away.
 
 ## Using another reverse proxy
 

@@ -461,6 +461,7 @@ async fn signed_in(
     let explain = |e: VelvetError| match e {
         e if velvet_core::rejoin::is_other_tasks(&e) => other_tasks(),
         e if velvet_core::rejoin::is_no_tasks(&e) => no_data(),
+        e if velvet_core::sync::is_incomplete(&e) => anyhow!(velvet_core::sync::INCOMPLETE),
         VelvetError::HistoryMismatch(_) => mismatch(),
         VelvetError::UnknownAccount(_) => no_data(),
         e => explain_session(e, &format!("velvet login --server {here} --keep-server")),
@@ -505,15 +506,13 @@ async fn signed_in(
             SyncOutcome {
                 changed: out.changed,
                 sent: false,
+                put_back: 0,
             }
         }
         Some(LoginMode::Join(mode)) => engine.join(cfg, last, Some(mode)).await.map_err(explain)?,
         None if last == Some(client_id) => {
-            // This replica synced this account before; a server without
-            // its data needs the upload, not a sync.
-            if found == KeyCheck::NoData {
-                return Err(no_data());
-            }
+            // This replica synced this account before: what the server lost
+            // since, it puts back.
             engine.join(cfg, last, None).await.map_err(explain)?
         }
         None if rotated => {
@@ -522,6 +521,7 @@ async fn signed_in(
             SyncOutcome {
                 changed: out.changed,
                 sent: false,
+                put_back: 0,
             }
         }
         None => {
@@ -600,6 +600,7 @@ async fn signed_in(
             "email": email,
             "server": server.as_str(),
             "changed": outcome.changed,
+            "put_back": outcome.put_back,
             "applied": replayed.applied,
             "left_out": replayed.left_out,
         });
@@ -609,6 +610,7 @@ async fn signed_in(
         return print_json(&v);
     }
     replayed.print();
+    print_put_back(&outcome);
     println!("Signed in as {email} on {}.", host_of(server));
     Ok(())
 }
@@ -806,12 +808,17 @@ pub async fn sync(
     }
     let cfg = SyncConfig::session(&s.server, &s.session, s.client_id, &s.key, s.format, false);
     let result = match mode {
+        None if last == Some(s.client_id) => {
+            let synced = engine.sync_own(cfg).await;
+            synced.map(|o| (o, Replayed::default()))
+        }
         None => engine.sync(cfg).await.map(|o| (o, Replayed::default())),
         Some(SyncMode::Rejoin) => engine.rejoin(cfg).await.map(|o| {
             (
                 SyncOutcome {
                     changed: o.changed,
                     sent: false,
+                    put_back: 0,
                 },
                 o.into(),
             )
@@ -836,13 +843,24 @@ pub async fn sync(
         return print_json(&serde_json::json!({
             "changed": outcome.changed,
             "sent": outcome.sent,
+            "put_back": outcome.put_back,
             "applied": replayed.applied,
             "left_out": replayed.left_out,
         }));
     }
     replayed.print();
+    print_put_back(&outcome);
     println!("{}", crate::sync_summary(&outcome));
     Ok(())
+}
+
+/// Says what a server that had lost tasks got back from this device.
+fn print_put_back(o: &SyncOutcome) {
+    match o.put_back {
+        0 => {}
+        1 => println!("The server was missing 1 change. This device put it back."),
+        n => println!("The server was missing {n} changes. This device put them back."),
+    }
 }
 
 /// The CLI's words for a failed session sync.
@@ -869,6 +887,7 @@ async fn sync_error(dir: &Path, s: &SessionSync, e: VelvetError) -> anyhow::Erro
             "This server has no tasks for your account. Run `velvet login --server {} --upload` to upload this device's tasks.",
             s.server
         ),
+        e if velvet_core::sync::is_incomplete(&e) => anyhow!(velvet_core::sync::INCOMPLETE),
         VelvetError::HistoryMismatch(_) => anyhow!(
             "This server's tasks don't match this device's. Run `velvet sync --rejoin` (keeps this device's changes) or `velvet sync --keep-server`."
         ),

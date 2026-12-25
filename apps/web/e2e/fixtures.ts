@@ -220,6 +220,21 @@ export function purgeSyncData(dataDir: string, clientId: string): void {
   }
 }
 
+/** Takes the sync data of `clientId` back by its last version, as a restore of an older backup does. See {@link purgeSyncData}. */
+export function forgetLastVersion(dataDir: string, clientId: string): void {
+  const db = new DatabaseSync(path.join(dataDir, "taskchampion-sync-server.sqlite3"));
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const last = db.prepare("SELECT version_id, parent_version_id FROM versions WHERE version_id = (SELECT latest_version_id FROM clients WHERE client_id = ?)").get(clientId);
+    if (last === undefined) throw new Error("the account has no version");
+    db.prepare("DELETE FROM versions WHERE version_id = ?").run(last.version_id as string);
+    db.prepare("UPDATE clients SET latest_version_id = ? WHERE client_id = ?").run(last.parent_version_id as string, clientId);
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * Sends this page's `/sync/...` requests to `target` instead of the shared server (the CSP keeps the app on its own
  * origin, and the preview's proxy goes to the shared one). Playwright routes only the page's and its dedicated

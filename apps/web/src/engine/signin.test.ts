@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ServerInfo } from "../core/generated/ServerInfo";
-import { type SignInDeps, changesAdded, changesReport, createSignIn } from "./signin";
+import { SERVER_INCOMPLETE, type SignInDeps, changesAdded, changesReport, createSignIn } from "./signin";
 import { toErrorBody } from "./rpc";
 import { chooseLocalOnly, deviceModeOf } from "./session";
 import { type SettingsMap, createSettings, memoryKv } from "./settings";
@@ -88,7 +88,7 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
     checkJoinSession: () => Promise.resolve({ ask: opts.ask ?? false, same_account: false, remote_tasks: 1, local_tasks: 1 }),
     joinSession: (_cfg, last, mode) => {
       log.push(`join last=${last} mode=${mode}`);
-      return Promise.resolve();
+      return Promise.resolve(0);
     },
     rejoin: () => {
       log.push("rejoin");
@@ -220,11 +220,9 @@ describe("sign-in", () => {
   });
 
   // Rule 6: the mode.
-  it("the same account with no data asks to upload", async () => {
-    const f = fakes({ account: { email: EMAIL, clientId: ID, keyFormat: 2 }, encryptionKey: KEY, server: SERVER, lastClientId: ID }, { data: "no_data" });
-    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "upload" });
-    expect(await f.signIn.continue("upload")).toEqual({ step: "done", applied: 0, leftOut: 0 });
-    expect(f.log).toContain("upload");
+  it("the same account puts back what the server lost, without a question", async () => {
+    const f = fakes({ account: { email: EMAIL, clientId: ID, keyFormat: 2 }, encryptionKey: KEY, server: SERVER, lastClientId: ID }, { data: "no_data" }, { joinSession: () => Promise.resolve(2) });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0, leftOut: 0, putBack: 2 });
   });
 
   it("a rotated account rejoins", async () => {
@@ -288,6 +286,12 @@ describe("sign-in", () => {
     expect(await f.signIn.key(KEY)).toEqual({ step: "upload" });
   });
 
+  it("a server with only part of the tasks says so", async () => {
+    const f = fakes({}, {}, { joinSession: () => Promise.reject(err("history_mismatch", "x", "incomplete")) });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    await expect(f.signIn.key(KEY)).rejects.toThrow(SERVER_INCOMPLETE);
+  });
+
   it("a history mismatch asks with rejoin recommended", async () => {
     const f = fakes({}, {}, { joinSession: () => Promise.reject(err("history_mismatch", "this server's history doesn't match this device's: gone")) });
     await f.signIn.login(SERVER, EMAIL, "pw");
@@ -337,7 +341,7 @@ describe("sign-in", () => {
 
   it("cancel during a join stores nothing", async () => {
     let finish = () => {};
-    const f = fakes({}, {}, { joinSession: () => new Promise<void>((resolve) => (finish = resolve)) });
+    const f = fakes({}, {}, { joinSession: () => new Promise<number>((resolve) => (finish = () => resolve(0))) });
     await f.signIn.login(SERVER, EMAIL, "pw");
     const step = f.signIn.key(KEY);
     await expect.poll(() => f.log.includes("check right")).toBe(true);
@@ -444,6 +448,11 @@ describe("changesAdded", () => {
     expect(changesReport({ applied: 1, leftOut: 2 })).toBe(
       "1 change from this device was added after the key change. 2 changes from this device weren't added: the account has newer versions, or deleted them.",
     );
+  });
+
+  it("and says what the server got back", () => {
+    expect(changesReport({ putBack: 1 })).toBe("The server was missing 1 change. This device put it back.");
+    expect(changesReport({ putBack: 3 })).toBe("The server was missing 3 changes. This device put them back.");
   });
 
   // The cross-account question (the CLI's asks_about_other_account).

@@ -416,7 +416,11 @@ class _VelvetAppState extends State<VelvetApp> {
   void _synced() {
     final settled = widget.sync.takeKeySettled();
     final r = widget.sync.takeReplayed();
-    final added = r == null ? null : changesReport(r.applied, r.leftOut);
+    final added = changesReport(
+      r?.applied ?? 0,
+      r?.leftOut ?? 0,
+      widget.sync.takePutBack(),
+    );
     final String text;
     if (settled == KeySettled.adopted) {
       text = added == null ? keyAdoptedText : '$keyAdoptedText $added';

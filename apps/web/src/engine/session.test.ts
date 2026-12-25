@@ -30,11 +30,11 @@ function fakes(initial: Partial<SettingsMap>, over: Partial<SessionDeps> = {}) {
     settings: createSettings(kv),
     syncSession: (cfg) => {
       log.push(`sync ${cfg.client_id}`);
-      return Promise.resolve();
+      return Promise.resolve(0);
     },
     joinSession: (cfg, last, mode) => {
       log.push(`join ${cfg.client_id} last=${last} mode=${mode}`);
-      return Promise.resolve();
+      return Promise.resolve(0);
     },
     rejoin: (cfg) => {
       log.push(`rejoin ${cfg.client_id} key=${cfg.key === NEW_KEY ? "new" : "old"}`);
@@ -199,6 +199,16 @@ describe("syncAttempt", () => {
     );
     expect((await syncAttempt(f.deps)).status).toBe("offline");
     expect(f.kv.has("pendingKey")).toBe(true);
+  });
+
+  it("says what this device put back on a server that had lost it", async () => {
+    const f = fakes(signedIn, { syncSession: () => Promise.resolve(2) });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "idle", synced: true, putBack: 2 });
+  });
+
+  it("a server with only part of the account's tasks isn't synced", async () => {
+    const f = fakes(signedIn, { syncSession: () => Promise.reject(err("history_mismatch", "x", "incomplete")) });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "server_incomplete" });
   });
 
   it("a first sync after signup joins", async () => {

@@ -712,7 +712,7 @@ fn key_format_env_1_is_refused() {
 }
 
 #[test]
-fn sync_history_mismatch_offers_rejoin() {
+fn sync_puts_two_histories_of_the_account_together() {
     let Some(s1) = spawn_velvet_server() else {
         return;
     };
@@ -733,7 +733,8 @@ fn sync_history_mismatch_offers_rejoin() {
     ok(a, &["add", "later on a"]);
     ok(a, &["sync"]);
     // B, offline, then signed in on the second server (its files pointed
-    // there, as after a move): its history isn't the server's.
+    // there, as after a move): its history isn't the server's, and nothing
+    // is asked.
     ok(b, &["add", "offline on b"]);
     let there = block_on(moved.device());
     std::fs::write(b.join("session.token"), there.session.as_str()).unwrap();
@@ -745,20 +746,59 @@ fn sync_history_mismatch_offers_rejoin() {
         "key_format": moved.format as u8,
     });
     std::fs::write(b.join("account.json"), account.to_string()).unwrap();
-    let err = fail(b, &["sync"]);
-    assert!(
-        err.contains("This server's tasks don't match this device's. Run `velvet sync --rejoin` (keeps this device's changes) or `velvet sync --keep-server`."),
-        "{err}"
-    );
-    let out = ok(b, &["sync", "--rejoin"]);
-    assert!(
-        out.contains("1 change from this device was added after the key change."),
-        "{out}"
-    );
+    ok(b, &["sync"]);
     assert_eq!(cli_titles(b), ["from a", "later on a", "offline on b"]);
     ok(b, &["sync"]);
     ok(a, &["sync"]);
     assert_eq!(cli_titles(a), ["from a", "later on a", "offline on b"]);
+}
+
+#[test]
+fn sync_puts_back_what_a_restored_server_lost() {
+    let Some(mut srv) = spawn_velvet_server() else {
+        return;
+    };
+    let acct = block_on(Account::new(&srv));
+    let words = acct.key.to_words();
+    let empty = srv.backup();
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (a, b) = (a.path(), b.path());
+    ok(a, &["add", "one"]);
+    ok(a, &["add", "two"]);
+    login_ok(a, &srv.url, &acct.email, &[&words], &[]);
+    login_ok(b, &srv.url, &acct.email, &[&words], &[]);
+    let backup = srv.backup();
+    ok(a, &["add", "after the backup"]);
+    ok(a, &["sync"]);
+    ok(b, &["add", "offline on b"]);
+
+    // Restored: no question and no new sign-in.
+    srv.restore(&backup);
+    let out = ok(a, &["sync"]);
+    assert!(
+        out.contains("The server was missing 1 change. This device put it back."),
+        "{out}"
+    );
+    assert!(!ok(a, &["sync"]).contains("missing"));
+    ok(b, &["sync"]);
+    ok(a, &["sync"]);
+    let all = ["after the backup", "offline on b", "one", "two"];
+    assert_eq!(cli_titles(a), all);
+    assert_eq!(cli_titles(b), all);
+
+    // The account's tasks are gone, and the device has to sign in again: that
+    // puts everything back, without `--upload`.
+    ok(a, &["logout"]);
+    srv.restore(&empty);
+    let out = login_ok(a, &srv.url, &acct.email, &[&words], &[]).all();
+    assert!(out.contains("This device put them back."), "{out}");
+    ok(b, &["sync"]);
+    assert_eq!(cli_titles(a), all);
+    assert_eq!(cli_titles(b), all);
+    let c = tempfile::tempdir().unwrap();
+    login_ok(c.path(), &srv.url, &acct.email, &[&words], &[]);
+    assert_eq!(cli_titles(c.path()), all);
 }
 
 #[test]

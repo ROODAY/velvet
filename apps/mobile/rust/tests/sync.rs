@@ -117,9 +117,8 @@ async fn session_sync_with_a_second_engine() {
         "invalid_input"
     );
 
-    // Moving to an empty server: the other device uploads, the phone's
-    // history no longer matches, and the recovery (join with a mode) takes
-    // the server's tasks.
+    // Moving to an empty server: the other device uploads, and the phone's
+    // own changes go on top of that history, with nothing asked.
     let phone_there = cfg_of(&moved.device().await);
     assert_eq!(
         probe_session(phone_there.clone()).await.unwrap(),
@@ -134,20 +133,14 @@ async fn session_sync_with_a_second_engine() {
         probe_session(phone_there.clone()).await.unwrap(),
         ServerProbeDto::HasData
     );
-    let err = sync_session(phone_there.clone()).await.unwrap_err();
-    assert_eq!(err.kind, "history_mismatch");
-    join_session(
-        phone_there.clone(),
-        Some(phone.client_id.to_string()),
-        Some(JoinModeDto::KeepRemote),
-    )
-    .await
-    .expect("recovery join");
+    sync_session(phone_there.clone()).await.expect("combines");
     let view = list_view(ListKeyDto::MyTasks, "2026-12-04".into()).unwrap();
-    assert!(
-        view.open
-            .iter()
-            .any(|n| n.task.title == "only on the new server")
-    );
+    for title in ["only on the new server", "from the phone", "from the cli"] {
+        assert_eq!(
+            view.open.iter().filter(|n| n.task.title == title).count(),
+            1,
+            "{title}"
+        );
+    }
     sync_session(phone_there).await.expect("keeps syncing");
 }

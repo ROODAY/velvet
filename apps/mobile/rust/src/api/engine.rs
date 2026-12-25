@@ -258,13 +258,15 @@ where
     rx.await.map_err(|_| failed("server thread stopped"))?
 }
 
-/// Syncs through the session in `cfg`.
+/// Syncs through the session in `cfg`, of the account this device last synced
+/// with.
 pub async fn sync_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto> {
     let c = session_config(cfg)?;
     let _hold = hold()?;
-    let out = engine()?.sync(c.sync).await?;
+    let out = engine()?.sync_own(c.sync).await?;
     Ok(SyncResultDto {
         changed: out.changed,
+        put_back: out.put_back as u32,
     })
 }
 
@@ -296,6 +298,7 @@ pub async fn join_session(
     let out = engine()?.join(c.sync, last, mode.map(Into::into)).await?;
     Ok(SyncResultDto {
         changed: out.changed,
+        put_back: out.put_back as u32,
     })
 }
 
@@ -324,6 +327,7 @@ pub async fn upload_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto
         let out = e.upload_to_server(c.sync).await?;
         Ok(SyncResultDto {
             changed: out.changed,
+            put_back: 0,
         })
     })
     .await

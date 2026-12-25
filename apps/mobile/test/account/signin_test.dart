@@ -533,7 +533,8 @@ void main() {
     );
 
     // Rule 6: the mode.
-    test('the same account with no data asks to upload', () async {
+    test('the same account puts back what the server lost, without a '
+        'question', () async {
       final f = await fakes(
         prefs: {
           'account': accountJson(id),
@@ -543,9 +544,12 @@ void main() {
         secrets: {'encryptionKey': key},
         data: KeyFoundDto.noData,
       );
-      expect(await f.signIn.login(server, email, 'pw'), const UploadStep());
-      expect(await f.signIn.continueWith(SignInChoice.upload), done0);
-      expect(f.log, contains('upload'));
+      f.engine.syncResult = const SyncResultDto(changed: false, putBack: 2);
+      expect(
+        await f.signIn.login(server, email, 'pw'),
+        const DoneStep(0, 0, 2),
+      );
+      expect(f.log, isNot(contains('upload')));
     });
 
     test('a rotated account rejoins', () async {
@@ -679,6 +683,22 @@ void main() {
       f.engine.fail('joinSession', err('unknown_account'));
       await f.signIn.login(server, email, 'pw');
       expect(await f.signIn.key(key), const UploadStep());
+    });
+
+    test('a server with only part of the tasks says so', () async {
+      final f = await fakes();
+      f.engine.fail('joinSession', err('history_mismatch', 'x', 'incomplete'));
+      await f.signIn.login(server, email, 'pw');
+      await expectLater(
+        f.signIn.key(key),
+        throwsA(
+          isA<VelvetException>().having(
+            (e) => e.message,
+            'message',
+            serverIncompleteText,
+          ),
+        ),
+      );
     });
 
     test('a history mismatch asks with rejoin recommended', () async {
@@ -817,7 +837,7 @@ void main() {
       final step = f.signIn.key(key);
       await until(() => f.log.any((l) => l.startsWith('join ')));
       await f.signIn.cancel();
-      finish.complete(const SyncResultDto(changed: false));
+      finish.complete(const SyncResultDto(changed: false, putBack: 0));
       await expectLater(step, failsWith('the sign-in was cancelled'));
       expect(f.stored, isEmpty);
       expect(f.logouts, 1);
@@ -1287,6 +1307,16 @@ void main() {
         '1 change from this device was added after the key change. '
         "2 changes from this device weren't added: the account has newer "
         'versions, or deleted them.',
+      );
+    });
+    test('says what the server got back', () {
+      expect(
+        changesReport(0, 0, 1),
+        'The server was missing 1 change. This device put it back.',
+      );
+      expect(
+        changesReport(0, 0, 3),
+        'The server was missing 3 changes. This device put them back.',
       );
     });
   });

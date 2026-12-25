@@ -27,6 +27,8 @@ export type Attempt = {
   synced?: boolean;
   applied?: number;
   leftOut?: number;
+  /** Changes the server had lost and this device put back. */
+  putBack?: number;
   pendingUpload?: string | null;
   /** This device's pending key settled in this attempt (see `SyncState.keySettled`). */
   keySettled?: "adopted" | "dropped";
@@ -36,8 +38,9 @@ export type Attempt = {
 
 export type SessionDeps = {
   settings: Settings;
-  syncSession(cfg: SessionConfig): Promise<unknown>;
-  joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<unknown>;
+  /** Both resolve to how many changes the server had lost and this device put back. */
+  syncSession(cfg: SessionConfig): Promise<number>;
+  joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<number>;
   rejoin(cfg: SessionConfig): Promise<Replayed>;
   me(server: string, token: string): Promise<Me>;
   pendingUpload(): Promise<string | null>;
@@ -118,12 +121,13 @@ export async function syncAttempt(deps: SessionDeps): Promise<Attempt> {
       }
     }
     const last = await s.get("lastClientId");
+    let putBack = 0;
     if (last !== x.account.clientId) {
       // An account stored without a join (signup with confirmation), or a replica of another account.
       await deps.joinSession(configOf(x), last, null);
       await s.put("lastClientId", x.account.clientId);
-    } else await deps.syncSession(configOf(x));
-    return { status: "idle", synced: true, ...(dropped && { keySettled: "dropped" as const }) };
+    } else putBack = await deps.syncSession(configOf(x));
+    return { status: "idle", synced: true, ...(putBack > 0 && { putBack }), ...(dropped && { keySettled: "dropped" as const }) };
   } catch (e) {
     return { ...(await failed(deps, x, e)), ...(dropped && { keySettled: "dropped" as const }) };
   }
@@ -170,6 +174,7 @@ async function failed(deps: SessionDeps, x: Signed, e: unknown): Promise<Attempt
   // tasks (an adopted key's history that isn't there: offer the upload).
   if (body.code === "choose_join") return { status: "history_mismatch" };
   if (body.code === "no_tasks") return { status: "unknown_account" };
+  if (body.code === "incomplete") return { status: "server_incomplete" };
   const status = syncStatusFor(body.kind);
   return status === "error" ? { status, error: body } : { status };
 }

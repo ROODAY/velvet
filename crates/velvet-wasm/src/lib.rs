@@ -28,13 +28,15 @@ fn js_err(e: VelvetError) -> JsError {
 /// The `{"kind", "message"}` body of an error, plus a `code` the worker
 /// tells refusals apart by: the server's on an `account` error (wrong
 /// credentials, a disabled account, a non-Velvet answer), and `other_tasks`,
-/// `no_tasks` or `choose_join` for the core's rejoin and join refusals.
+/// `no_tasks` or `choose_join` for the core's rejoin and join refusals, and
+/// `incomplete` when the server has only part of the account's tasks.
 fn error_body(e: &VelvetError) -> serde_json::Value {
     let mut body = serde_json::json!({"kind": e.kind(), "message": e.to_string()});
     let code = match e {
         VelvetError::Account { code, .. } => Some(code.as_str()),
         e if velvet_core::rejoin::is_other_tasks(e) => Some("other_tasks"),
         e if velvet_core::rejoin::is_no_tasks(e) => Some("no_tasks"),
+        e if velvet_core::sync::is_incomplete(e) => Some("incomplete"),
         e if velvet_core::engine::is_choose_join(e) => Some("choose_join"),
         _ => None,
     };
@@ -277,12 +279,13 @@ impl VelvetWasm {
     }
 
     /// Syncs through the session in `cfg_json` (`{server, token, client_id,
-    /// key, key_format}`); returns `{"changed": bool}`.
+    /// key, key_format}`), of the account this device last synced with;
+    /// returns `{"changed": bool, "put_back": n}`.
     #[wasm_bindgen(js_name = syncSession)]
     pub async fn sync_session(&self, cfg_json: String) -> Res<String> {
         let c = account::session_config(&cfg_json)?;
-        let out = self.engine.sync(c.sync).await.map_err(js_err)?;
-        Ok(serde_json::json!({"changed": out.changed}).to_string())
+        let out = self.engine.sync_own(c.sync).await.map_err(js_err)?;
+        Ok(serde_json::json!({"changed": out.changed, "put_back": out.put_back}).to_string())
     }
 
     /// `checkJoin` through a session: a `JoinCheck`.
@@ -298,7 +301,7 @@ impl VelvetWasm {
     }
 
     /// `join` through a session; `mode` also takes "Rejoin". Returns
-    /// `{"changed": bool}`.
+    /// `{"changed": bool, "put_back": n}`.
     #[wasm_bindgen(js_name = joinSession)]
     pub async fn join_session(
         &self,
@@ -310,7 +313,7 @@ impl VelvetWasm {
         let last = last_client(last_client_id)?;
         let mode = join_mode(mode)?;
         let out = self.engine.join(c.sync, last, mode).await.map_err(js_err)?;
-        Ok(serde_json::json!({"changed": out.changed}).to_string())
+        Ok(serde_json::json!({"changed": out.changed, "put_back": out.put_back}).to_string())
     }
 
     /// Replays this device's unsynced edits onto the account's new history
@@ -434,6 +437,8 @@ mod tests {
         assert_eq!(code(other).as_deref(), Some("other_tasks"));
         let none = VelvetError::InvalidInput(velvet_core::rejoin::NO_TASKS.into());
         assert_eq!(code(none).as_deref(), Some("no_tasks"));
+        let part = VelvetError::HistoryMismatch(velvet_core::sync::INCOMPLETE.into());
+        assert_eq!(code(part).as_deref(), Some("incomplete"));
         let choose = VelvetError::InvalidInput(velvet_core::engine::CHOOSE_JOIN.into());
         assert_eq!(code(choose).as_deref(), Some("choose_join"));
         let account = VelvetError::Account {

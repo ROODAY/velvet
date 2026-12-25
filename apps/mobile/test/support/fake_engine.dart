@@ -54,7 +54,7 @@ class FakeEngineApi implements EngineApi {
   /// The window and all-day minutes of every [reminders] call.
   final List<({int from, int to, int? allDayMinutes})> reminderArgs = [];
   CommandOutputDto execResult = const CommandOutputDto.done();
-  SyncResultDto syncResult = const SyncResultDto(changed: false);
+  SyncResultDto syncResult = const SyncResultDto(changed: false, putBack: 0);
   JoinCheckDto? joinCheckResult;
 
   /// [pendingUpload]'s answer.

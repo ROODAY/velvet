@@ -146,21 +146,26 @@ final class UnconfirmedStep extends SignInStep {
 }
 
 /// Signed in. [applied]: this device's changes added after a key change (a
-/// rejoin), [leftOut]: those it left out; see [changesReport].
+/// rejoin), [leftOut]: those it left out, [putBack]: changes the server had
+/// lost; see [changesReport].
 final class DoneStep extends SignInStep {
   final int applied;
   final int leftOut;
-  const DoneStep(this.applied, [this.leftOut = 0]);
+  final int putBack;
+  const DoneStep(this.applied, [this.leftOut = 0, this.putBack = 0]);
 
   @override
   bool operator ==(Object other) =>
-      other is DoneStep && other.applied == applied && other.leftOut == leftOut;
+      other is DoneStep &&
+      other.applied == applied &&
+      other.leftOut == leftOut &&
+      other.putBack == putBack;
 
   @override
-  int get hashCode => Object.hash(DoneStep, applied, leftOut);
+  int get hashCode => Object.hash(DoneStep, applied, leftOut, putBack);
 
   @override
-  String toString() => 'DoneStep($applied, $leftOut)';
+  String toString() => 'DoneStep($applied, $leftOut, $putBack)';
 }
 
 /// What [SignIn.continueWith] answers a step with: [wordsSaved], [upload],
@@ -262,12 +267,24 @@ String changesLeftOut(int n) => n == 1
     : "$n changes from this device weren't added: the account has newer "
           'versions, or deleted them.';
 
-/// What a rejoin did with this device's changes, in words; null when there is
+/// "The server was missing N changes": what this device put back.
+String changesPutBack(int n) => n == 1
+    ? 'The server was missing 1 change. This device put it back.'
+    : 'The server was missing $n changes. This device put them back.';
+
+/// The server has only part of the account's tasks, and this device can't
+/// fill in the rest.
+const serverIncompleteText =
+    "The server doesn't have all your tasks yet. Sync the device you used "
+    'last, then try again.';
+
+/// What a sync did with this device's changes, in words; null when there is
 /// nothing to say.
-String? changesReport(int applied, int leftOut) {
+String? changesReport(int applied, int leftOut, [int putBack = 0]) {
   final said = [
     if (applied > 0) changesAdded(applied),
     if (leftOut > 0) changesLeftOut(leftOut),
+    if (putBack > 0) changesPutBack(putBack),
   ];
   return said.isEmpty ? null : said.join(' ');
 }
@@ -662,12 +679,9 @@ class SignIn {
     final id = p.signed.clientId;
     // The account this replica last synced with.
     final last = p.cleared ? null : settings.lastClientId;
-    if (last == id) {
-      // This replica synced this account before: a server without its data
-      // needs the upload, not a sync.
-      if (p.found == KeyFoundDto.noData) return const UploadStep();
-      return _join(p, null);
-    }
+    // This replica synced this account before: what the server lost since, it
+    // puts back.
+    if (last == id) return _join(p, null);
     final before = p.before;
     final rotated = before != null && before.clientId != id && _sameAccount(p);
     if (rotated) return _join(p, JoinModeDto.rejoin);
@@ -702,11 +716,15 @@ class SignIn {
         final r = await engine.rejoin(cfg);
         done = DoneStep(r.applied, r.leftOut);
       } else {
-        await engine.joinSession(cfg, last, mode);
+        final r = await engine.joinSession(cfg, last, mode);
+        done = DoneStep(0, 0, r.putBack);
       }
     } on VelvetException catch (e) {
       if (e.code == 'other_tasks') {
         return const QuestionStep(recommendRejoin: false, rejoin: false);
+      }
+      if (e.code == 'incomplete') {
+        throw const VelvetException('invalid_input', serverIncompleteText);
       }
       if (e.code == 'no_tasks' || e.kind == 'unknown_account') {
         return const UploadStep();

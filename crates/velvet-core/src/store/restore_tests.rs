@@ -420,6 +420,69 @@ async fn an_older_change_sent_after_the_restore_isnt_undone() {
     assert_eq!((&*t.title, &*t.details), ("from b, offline", "later"));
 }
 
+/// A property that the server never had, and that was cleared after another
+/// device got it, isn't brought back by that device.
+#[tokio::test]
+async fn a_cleared_property_stays_cleared() {
+    let cloud = Cloud::new(false);
+    let (mut a, mut b, list, backup) = four_tasks(&cloud).await;
+    let id = id_of(&a, "move");
+    let to = |list: &ListKey| MoveTo {
+        list: list.clone(),
+        parent: None,
+        after: None,
+    };
+    at(&mut a, 100);
+    a.move_task(id, to(&list)).await.unwrap();
+    sync(&mut a, &cloud).await;
+    sync(&mut b, &cloud).await;
+    at(&mut a, 200);
+    a.move_task(id, to(&ListKey::MyTasks)).await.unwrap();
+    sync(&mut a, &cloud).await;
+    cloud.restore(backup);
+    sync(&mut a, &cloud).await;
+    sync(&mut b, &cloud).await;
+    assert_same(&mut [&mut a, &mut b], &cloud).await;
+    assert_eq!(b.index().task(id).unwrap().list, ListKey::MyTasks);
+}
+
+/// A task that one device blanked long after it was deleted, and another
+/// un-deleted, keeps its text.
+#[tokio::test]
+async fn a_blanked_record_doesnt_blank_a_live_one() {
+    let cloud = Cloud::new(false);
+    let (mut a, mut b, _, backup) = four_tasks(&cloud).await;
+    let id = id_of(&a, "delete");
+    at(&mut a, 100);
+    a.delete_task(id).await.unwrap();
+    sync(&mut a, &cloud).await;
+    sync(&mut b, &cloud).await;
+    let all = a.replica.all_task_data().await.unwrap();
+    let later = chrono::Utc::now() + chrono::Duration::days(200);
+    let mut blank = super::blank_old_deleted(&all, later);
+    blank.retain(|op| op.get_uuid() == Some(id.0));
+    assert!(!blank.is_empty());
+    a.replica.commit_operations(blank).await.unwrap();
+    sync(&mut a, &cloud).await;
+
+    let mut ops = taskchampion::Operations::new();
+    let mut data = b.load_data(id.0).await.unwrap().unwrap();
+    let when = chrono::Utc::now() + chrono::Duration::seconds(300);
+    data.update("status", Some("pending".into()), &mut ops);
+    data.update("modified", Some(crate::keys::encode_ts(when)), &mut ops);
+    for op in &mut ops {
+        if let Operation::Update { timestamp, .. } = op {
+            *timestamp = when;
+        }
+    }
+    b.replica.commit_operations(ops).await.unwrap();
+    cloud.restore(backup);
+    sync(&mut a, &cloud).await;
+    sync(&mut b, &cloud).await;
+    assert_same(&mut [&mut a, &mut b], &cloud).await;
+    assert_eq!(titles(&a), ["complete", "delete", "edit", "move"]);
+}
+
 /// A device that got everything from a snapshot has no history of its own.
 #[tokio::test]
 async fn a_device_that_started_from_a_snapshot() {
@@ -608,7 +671,7 @@ async fn a_device_with_another_base_comes_back() {
             if !snapshot && !ahead {
                 // What is missing is known only to Taskwarrior.
                 let e = out.unwrap_err();
-                assert!(e.to_string().contains(crate::restore::INCOMPLETE), "{e}");
+                assert!(crate::sync::is_incomplete(&e), "{e}");
                 assert!(titles(&a).contains(&"T3".to_string()));
                 // Its next change brings the snapshot, and all is well.
                 tw.delete_task(id_of(&tw, "from tw")).await.unwrap();
@@ -638,7 +701,7 @@ async fn a_new_device_doesnt_take_part_of_an_account_for_all_of_it() {
             false => n.sync_with(&mut cloud.server(), false).await,
             true => n.sync_own_with(&mut cloud.server(), false).await,
         };
-        assert_eq!(e.unwrap_err().kind(), "history_mismatch");
+        assert!(crate::sync::is_incomplete(&e.unwrap_err()));
         assert!(n.index().tasks.is_empty());
     }
 }

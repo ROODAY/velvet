@@ -23,6 +23,7 @@ enum SyncStatus {
   rejected,
   unknownAccount,
   historyMismatch,
+  serverIncomplete,
   uploadPending,
   error,
 
@@ -176,14 +177,15 @@ typedef Replayed = ({int applied, int leftOut});
 /// The result of one attempt. [synced]: it went through (the last-synced
 /// time moves). [changed]: the engine changed. [applied]: how many of this
 /// device's changes an adopted key's rejoin added, [leftOut] how many it left
-/// out. [failure]: the error's
-/// kind or type, for a log line (never its message).
+/// out. [putBack]: how many changes the server had lost and this device put
+/// back. [failure]: the error's kind or type, for a log line (never its message).
 class Attempt {
   final SyncStatus status;
   final bool synced;
   final bool changed;
   final int applied;
   final int leftOut;
+  final int putBack;
 
   /// With [SyncStatus.uploadPending]: the server the unfinished upload is
   /// for.
@@ -197,6 +199,7 @@ class Attempt {
     this.changed = false,
     this.applied = 0,
     this.leftOut = 0,
+    this.putBack = 0,
     this.pendingUpload,
     this.keySettled,
     this.failure,
@@ -210,6 +213,7 @@ class Attempt {
           changed: changed,
           applied: applied,
           leftOut: leftOut,
+          putBack: putBack,
           pendingUpload: pendingUpload,
           keySettled: k,
           failure: failure,
@@ -384,6 +388,7 @@ Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
     SyncStatus.idle,
     synced: true,
     changed: result.changed,
+    putBack: result.putBack,
     keySettled: run.settled,
   );
 }
@@ -412,6 +417,7 @@ Future<Attempt> _failed(SessionDeps deps, SignedSession x, Object e) async {
   // rejoin onto a server without the account's tasks (offer the upload).
   if (e.code == 'choose_join') return const Attempt(SyncStatus.historyMismatch);
   if (e.code == 'no_tasks') return const Attempt(SyncStatus.unknownAccount);
+  if (e.code == 'incomplete') return const Attempt(SyncStatus.serverIncomplete);
   final status = statusFor(e.kind);
   return Attempt(status, failure: status == SyncStatus.error ? e.kind : null);
 }

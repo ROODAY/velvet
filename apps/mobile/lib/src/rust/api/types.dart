@@ -1253,17 +1253,21 @@ class StrengthDto {
 class SyncResultDto {
   final bool changed;
 
-  const SyncResultDto({required this.changed});
+  /// How many changes the server had lost and this device put back.
+  final int putBack;
+
+  const SyncResultDto({required this.changed, required this.putBack});
 
   @override
-  int get hashCode => changed.hashCode;
+  int get hashCode => changed.hashCode ^ putBack.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is SyncResultDto &&
           runtimeType == other.runtimeType &&
-          changed == other.changed;
+          changed == other.changed &&
+          putBack == other.putBack;
 }
 
 /// A tag and how many tasks have it: the open ones (hidden ones too), and the

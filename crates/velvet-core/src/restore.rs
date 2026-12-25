@@ -25,7 +25,7 @@
 use crate::error::{Result, VelvetError};
 use crate::keys::{DESCRIPTION, META_UUID, MODIFIED, SCHEMA, SCHEMA_VERSION, STATUS, decode_ts};
 use crate::store::journal::{Changed, Journal};
-use crate::sync::{FIRST_VERSION, is_gone, map_sync_error};
+use crate::sync::{FIRST_VERSION, INCOMPLETE, is_gone, map_sync_error};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -38,11 +38,6 @@ use taskchampion::{Operation, Replica};
 use uuid::Uuid;
 
 pub(crate) type TaskMap = HashMap<String, String>;
-
-/// Shown when the server has only the end of a history this device doesn't
-/// know the start of.
-pub const INCOMPLETE: &str =
-    "The server doesn't have all your tasks yet. Sync the device you used last, then try again.";
 
 /// TaskChampion's `SyncOp`, which is private.
 #[derive(Debug, Clone, Deserialize)]
