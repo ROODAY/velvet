@@ -125,12 +125,6 @@ Future<bool> knowsAccount({required String clientId, String? lastClientId}) =>
 Future<RejoinDto> rejoin({required SessionConfigDto cfg}) =>
     RustLib.instance.api.crateApiEngineRejoin(cfg: cfg);
 
-/// Uploads this replica to the session's server, which must have no data
-/// for the account (the core probes and refuses otherwise: `invalid_input`,
-/// or `sync_unreachable` / `sync_rejected` for those answers).
-Future<SyncResultDto> uploadSession({required SessionConfigDto cfg}) =>
-    RustLib.instance.api.crateApiEngineUploadSession(cfg: cfg);
-
 /// Starts a key rotation and uploads the account's tasks under a new key
 /// (`rotation::prepare`). Keep the pending key until `rotate_commit` says
 /// what happened. A failure changed nothing on this device.
@@ -160,9 +154,3 @@ Future<void> clear() => RustLib.instance.api.crateApiEngineClear();
 /// Whether this replica holds a live task or list (the cross-account
 /// question's "has local data").
 bool hasLocalData() => RustLib.instance.api.crateApiEngineHasLocalData();
-
-/// The server an unfinished `upload_session` is for (normalized), if any.
-/// While there is one, syncs and joins to it retry the upload; to any other
-/// server they fail with `upload_pending`, except a `KeepRemote` join.
-Future<String?> pendingUpload() =>
-    RustLib.instance.api.crateApiEnginePendingUpload();

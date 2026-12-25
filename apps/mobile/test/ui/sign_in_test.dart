@@ -663,34 +663,6 @@ void main() {
     expect(left, 1);
   });
 
-  testWidgets('an unfinished upload elsewhere asks before replacing', (
-    tester,
-  ) async {
-    final engine = _engine()
-      ..pendingUploadResult = 'https://old.example.com:8443/sync';
-    final app = await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
-    await _tapText(tester, 'Sign in');
-    await _fill(tester);
-    await _tap(tester, _submit);
-    await tester.enterText(_keyField, _words);
-    await tester.pumpAndSettle();
-    await _tapText(tester, 'Continue');
-    expect(
-      find.text(
-        "This device's upload to old.example.com:8443 hasn't finished.",
-      ),
-      findsOneWidget,
-    );
-    await _tapText(tester, "Use the server's tasks");
-    expect(find.text('Replace the tasks on this device?'), findsOneWidget);
-    await _tapText(tester, "Replace this device's tasks");
-    expect(
-      engine.callsTo('joinSession').single.args['mode'],
-      JoinModeDto.keepRemote,
-    );
-    expect(app.settings.mode, DeviceMode.synced);
-  });
-
   testWidgets('other_account_dialog_shows_the_copy', (tester) async {
     final engine = _engine()..hasLocalDataResult = true;
     final app = await pumpVelvet(

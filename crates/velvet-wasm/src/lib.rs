@@ -32,14 +32,13 @@ fn js_err(e: VelvetError) -> JsError {
 
 /// The `{"kind", "message"}` body of an error, plus a `code` the worker
 /// tells refusals apart by: the server's on an `account` error (wrong
-/// credentials, a disabled account, a non-Velvet answer), and `other_tasks`,
-/// `no_tasks` or `choose_join` for the core's rejoin and join refusals.
+/// credentials, a disabled account, a non-Velvet answer), and `other_tasks` or
+/// `choose_join` for the core's rejoin and join refusals.
 fn error_body(e: &VelvetError) -> serde_json::Value {
     let mut body = serde_json::json!({"kind": e.kind(), "message": e.to_string()});
     let code = match e {
         VelvetError::Account { code, .. } => Some(code.as_str()),
         e if velvet_core::join::is_other_tasks(e) => Some("other_tasks"),
-        e if velvet_core::join::is_no_tasks(e) => Some("no_tasks"),
         e if velvet_core::engine::is_choose_join(e) => Some("choose_join"),
         _ => None,
     };
@@ -332,14 +331,6 @@ impl VelvetWasm {
         Ok(serde_json::json!({"changed": out.changed, "applied": out.put_back, "left_out": out.left_out}).to_string())
     }
 
-    /// `uploadToServer` through a session: `{"changed": bool}`.
-    #[wasm_bindgen(js_name = uploadSession)]
-    pub async fn upload_session(&self, cfg_json: String) -> Res<String> {
-        let c = account::session_config(&cfg_json)?;
-        let out = self.engine.upload_to_server(c.sync).await.map_err(js_err)?;
-        Ok(serde_json::json!({"changed": out.changed}).to_string())
-    }
-
     /// Starts a key rotation and uploads the account's tasks under a new key
     /// (velvet-core's `rotation::prepare`): `{"pending": PendingKey,
     /// "dropped_earlier": bool}`. Keep `pending` until `rotateCommit` says
@@ -403,14 +394,6 @@ impl VelvetWasm {
             || idx.lists.values().any(|l| !l.deleted)
     }
 
-    /// The server an unfinished `uploadToServer` is for, or null. While set,
-    /// syncs and joins to it retry the upload, and to any other server throw
-    /// `upload_pending` (only a `KeepRemote` join goes anywhere).
-    #[wasm_bindgen(js_name = pendingUpload)]
-    pub async fn pending_upload(&self) -> Res<Option<String>> {
-        self.engine.pending_upload().await.map_err(js_err)
-    }
-
     /// The canonical form of a server URL (trimmed, no trailing slash); throws
     /// `invalid_input` if it is not an http(s) URL.
     #[wasm_bindgen(js_name = normalizeServer)]
@@ -464,8 +447,6 @@ mod tests {
         let code = |e: VelvetError| error_body(&e)["code"].as_str().map(str::to_string);
         let other = VelvetError::HistoryMismatch(velvet_core::join::OTHER_TASKS.into());
         assert_eq!(code(other).as_deref(), Some("other_tasks"));
-        let none = VelvetError::InvalidInput(velvet_core::join::NO_TASKS.into());
-        assert_eq!(code(none).as_deref(), Some("no_tasks"));
         let choose = VelvetError::InvalidInput(velvet_core::engine::CHOOSE_JOIN.into());
         assert_eq!(code(choose).as_deref(), Some("choose_join"));
         let account = VelvetError::Account {

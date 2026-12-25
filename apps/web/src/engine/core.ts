@@ -150,7 +150,6 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   // ---- the core, as the session modules take it ----
 
-  const pendingUpload = async () => (await velvet.pendingUpload()) ?? null;
   const me = async (server: string, token: string) => JSON.parse(await VelvetWasm.me(server, token)) as Me;
   const rejoin = async (cfg: SessionConfig): Promise<Replayed> => {
     const out = JSON.parse(await velvet.rejoin(J(cfg))) as { applied: number; left_out: number };
@@ -186,8 +185,6 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     checkJoinSession: async (cfg, last) => JSON.parse(await velvet.checkJoinSession(J(cfg), last)) as JoinCheck,
     joinSession,
     rejoin,
-    uploadSession: (cfg) => velvet.uploadSession(J(cfg)),
-    pendingUpload,
     hasLocalData: () => Promise.resolve(velvet.hasLocalData()),
     clear: () => velvet.clear(),
   });
@@ -213,7 +210,6 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       knowsAccount,
       rejoin,
       me,
-      pendingUpload,
       isMoved,
       started,
     });
@@ -231,7 +227,6 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       ...(attempt.applied !== undefined && { applied: attempt.applied }),
       ...(attempt.leftOut !== undefined && { leftOut: attempt.leftOut }),
       ...(attempt.putBack !== undefined && { putBack: attempt.putBack }),
-      ...(attempt.pendingUpload !== undefined && { pendingUpload: attempt.pendingUpload }),
       ...(attempt.keySettled !== undefined && { keySettled: attempt.keySettled }),
       ...(attempt.restored !== undefined && { restored: attempt.restored }),
     });
@@ -735,15 +730,6 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         setSyncState({ status: "local", lastSyncedMs: null });
         return null;
       }
-      case "uploadSession":
-        await exclusive(() =>
-          withSession(async (x) => {
-            await velvet.uploadSession(J(configOf(x)));
-            await joined(x);
-          }),
-        );
-        setSyncState({ status: "idle", lastSyncedMs: Date.now() });
-        return null;
       case "resolveSession": {
         const mode = req.mode;
         const { applied, leftOut } = await exclusive(() =>

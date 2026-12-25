@@ -16,8 +16,6 @@ export function syncText(s: SyncState, nowMs: number): string {
       return "Couldn't sync. Velvet will try again.";
     case "rejected":
       return "The server refused this device's sync.";
-    case "unknown_account":
-      return "This server has no tasks for your account.";
     case "signed_out":
       return s.restored ? "Your server was restored to before you changed your key. Enter your password to put your tasks back." : "Signed out. Sign in again to keep syncing.";
     case "email_unconfirmed":
@@ -34,8 +32,6 @@ export function syncText(s: SyncState, nowMs: number): string {
       return "Velvet's server has moved. Reload this page to follow it.";
     case "history_mismatch":
       return "This server's tasks don't match this device's. Choose which to keep.";
-    case "upload_pending":
-      return `This device's upload to ${hostOf(s.pendingUpload ?? null)} hasn't finished. Use the server's tasks to keep syncing.`;
     case "local":
       return "Sync is off on this device";
     case "idle":
@@ -48,9 +44,7 @@ export const syncNeedsAction = (s: SyncState): boolean => {
   switch (s.status) {
     case "error":
     case "rejected":
-    case "unknown_account":
     case "history_mismatch":
-    case "upload_pending":
     case "signed_out":
     case "email_unconfirmed":
     case "rotation_unfinished":
@@ -66,16 +60,6 @@ export const syncNeedsAction = (s: SyncState): boolean => {
       return false;
   }
 };
-
-/** The host of a server URL, for messages ("another server" when unknown). */
-function hostOf(server: string | null): string {
-  if (server === null) return "another server";
-  try {
-    return new URL(server).host;
-  } catch {
-    return server;
-  }
-}
 
 /** Re-renders every `ms` so relative times stay fresh. */
 export function useNow(ms = 30_000): number {

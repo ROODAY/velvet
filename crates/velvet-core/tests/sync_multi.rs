@@ -1070,8 +1070,13 @@ async fn no_own_data_after_switching_account_keeps_unsynced_edits_only() {
     let Some(srv) = spawn_velvet_server() else {
         return;
     };
-    for pending in [true, false] {
+    for (pending, filled) in [(true, false), (false, false), (true, true), (false, true)] {
         let (x, y) = (Account::new(&srv).await, Account::new(&srv).await);
+        if filled {
+            let other = J::new(&y).await;
+            other.add(ListKey::MyTasks, "theirs").await;
+            other.sync().await;
+        }
         let a = J::new(&x).await;
         let t = a.add(ListKey::MyTasks, "gone").await;
         if !pending {
@@ -1082,8 +1087,9 @@ async fn no_own_data_after_switching_account_keeps_unsynced_edits_only() {
             // Deleted after the last sync: an unsynced operation, but no data.
             a.run(Command::DeleteTask { id: t }).await;
         }
-        // An unsynced live task is kept; trashed ones never go to the new account.
-        let live = if pending {
+        // An unsynced live task is kept. Trashed ones go to an empty account, as
+        // deleted, and never to one with other tasks.
+        let live = if pending && !filled {
             Some(a.add(ListKey::MyTasks, "live").await)
         } else {
             None
@@ -1096,10 +1102,10 @@ async fn no_own_data_after_switching_account_keeps_unsynced_edits_only() {
         assert!(!a.check(Some(x.client_id)).await.ask);
         a.join(None, Some(x.client_id)).await.unwrap();
         let remote = remote_uuids(&y).await;
-        assert!(
-            !remote.contains(&t.0),
-            "pending={pending}: trashed uploaded"
-        );
+        assert_eq!(remote.contains(&t.0), !filled, "pending={pending}");
+        let fresh = J::new(&y).await;
+        fresh.sync().await;
+        assert!(!fresh.ids().contains(&t.0), "pending={pending}");
         if let Some(live) = live {
             assert!(remote.contains(&live.0), "unsynced live task lost");
         }

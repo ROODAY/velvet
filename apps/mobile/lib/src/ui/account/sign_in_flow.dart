@@ -17,12 +17,7 @@ import '../../core/engine.dart';
 import '../error_text.dart';
 import '../../rust/api/types.dart';
 import '../onboarding/mismatch_choices.dart'
-    show
-        ReplaceDeviceDialog,
-        keepServerHelp,
-        mergeHelp,
-        rejoinHelp,
-        rejoinLabel;
+    show keepServerHelp, mergeHelp, rejoinHelp, rejoinLabel;
 import '../common/inline_error.dart';
 import '../common/undo_snackbar.dart';
 import '../scope.dart';
@@ -87,12 +82,6 @@ String signInErrorText(Object e) {
   ).firstMatch(m)?.group(1);
   if (code != null) return "That isn't a valid pairing code ($code).";
   return errorSentence(e);
-}
-
-String _hostOf(String server) {
-  final u = Uri.tryParse(server);
-  if (u == null || u.host.isEmpty) return server;
-  return u.hasPort ? '${u.host}:${u.port}' : u.host;
 }
 
 /// The confirmation before "Keep this device's tasks".
@@ -680,43 +669,6 @@ class _SignInFlowState extends State<SignInFlow> {
         buttons: _buttons,
         onChoose: (mode) =>
             _run((s) => s.continueWith(SignInChoice.join(mode))),
-      ),
-    ],
-    UploadStep() => [
-      const Text('This server has no tasks for your account.'),
-      ..._feedback("Uploading this device's tasks…"),
-      _buttons(
-        FilledButton(
-          onPressed: _busy
-              ? null
-              : () => _run((s) => s.continueWith(SignInChoice.upload)),
-          child: const Text("Upload this device's tasks"),
-        ),
-        back: 'Cancel',
-      ),
-    ],
-    UploadPendingStep(:final server) => [
-      Text("This device's upload to ${_hostOf(server)} hasn't finished."),
-      ..._feedback('Downloading your tasks…'),
-      _buttons(
-        FilledButton(
-          onPressed: _busy
-              ? null
-              : () async {
-                  final sure = await showDialog<bool>(
-                    context: context,
-                    builder: (_) => const ReplaceDeviceDialog(),
-                  );
-                  if (sure != true || !mounted) return;
-                  _run(
-                    (s) => s.continueWith(
-                      const SignInChoice.join(JoinModeDto.keepRemote),
-                    ),
-                  );
-                },
-          child: const Text("Use the server's tasks"),
-        ),
-        back: 'Cancel',
       ),
     ],
     UnconfirmedStep() => [

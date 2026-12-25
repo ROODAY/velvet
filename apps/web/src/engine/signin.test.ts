@@ -26,7 +26,8 @@ type Opts = {
   /** The key that unlocks the account's data. */
   rightKey?: string;
   ask?: boolean;
-  pendingUpload?: string | null;
+  /** The core knows the account's tasks as this device's own (an upload that stopped halfway). */
+  own?: boolean;
   /** This device holds a task or list. */
   local?: boolean;
   /** The accounts this device had before. */
@@ -88,7 +89,7 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
       if (opts.data === "no_data") return Promise.resolve("no_data");
       return cfg.key === right ? Promise.resolve("unlocks") : Promise.reject(err("wrong_key", "This key doesn't unlock this account's tasks."));
     },
-    checkJoinSession: () => Promise.resolve({ ask: opts.ask ?? false, same_account: false, remote_tasks: 1, local_tasks: 1 }),
+    checkJoinSession: () => Promise.resolve({ ask: opts.ask ?? false, same_account: opts.own ?? false, remote_tasks: 1, local_tasks: 1 }),
     knowsAccount: (id) => Promise.resolve(opts.known?.includes(id) ?? false),
     putBack: (cfg, password, current) => {
       log.push(`put back ${cfg.client_id === ID && cfg.key === right ? "right" : "wrong"} ${password} ${current}`);
@@ -102,11 +103,6 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
       log.push("rejoin");
       return Promise.resolve({ applied: 3, leftOut: 1 });
     },
-    uploadSession: () => {
-      log.push("upload");
-      return Promise.resolve();
-    },
-    pendingUpload: () => Promise.resolve(opts.pendingUpload ?? null),
     hasLocalData: () => Promise.resolve(opts.local ?? false),
     clear: () => {
       log.push("clear");
@@ -217,16 +213,6 @@ describe("sign-in", () => {
     expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0, leftOut: 0 });
   });
 
-  // Rule 5: an unfinished upload elsewhere.
-  it("an unfinished upload to another server asks to keep the server's tasks", async () => {
-    const f = fakes({}, { pendingUpload: "https://old.example.com/sync" });
-    await f.signIn.login(SERVER, EMAIL, "pw");
-    expect(await f.signIn.key(KEY)).toEqual({ step: "upload_pending", server: "https://old.example.com/sync" });
-    await expect(f.signIn.continue("Merge")).rejects.toThrow();
-    expect(await f.signIn.continue("KeepRemote")).toEqual({ step: "done", applied: 0, leftOut: 0 });
-    expect(f.log).toContain("join last=null mode=KeepRemote");
-  });
-
   // Rule 6: the mode.
   it("the same account puts back what the server lost, without a question", async () => {
     const f = fakes({ account: { email: EMAIL, clientId: ID, keyFormat: 2 }, encryptionKey: KEY, server: SERVER, lastClientId: ID }, { data: "no_data" }, { joinSession: () => Promise.resolve({ putBack: 2, leftOut: 1 }) });
@@ -289,6 +275,13 @@ describe("sign-in", () => {
     expect(f.log).toContain(`join last=${OTHER} mode=Merge`);
   });
 
+  it("an own upload that stopped halfway goes on without a question", async () => {
+    const f = fakes({ server: SERVER, lastClientId: OTHER, mode: "local" }, { own: true });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0, leftOut: 0 });
+    expect(f.log).toContain(`join last=${OTHER} mode=null`);
+  });
+
   it("a device that never synced is asked when the core says so, without rejoin", async () => {
     const f = fakes({}, { ask: true });
     await f.signIn.login(SERVER, EMAIL, "pw");
@@ -313,24 +306,10 @@ describe("sign-in", () => {
     expect(await f.signIn.continue("KeepLocal")).toEqual({ step: "done", applied: 0, leftOut: 0 });
   });
 
-  it("a refused rejoin onto no tasks asks to upload", async () => {
-    const f = fakes({ account: { email: EMAIL, clientId: OTHER, keyFormat: 2 }, encryptionKey: WRONG, server: SERVER, lastClientId: OTHER }, {}, {
-      rejoin: () => Promise.reject(err("invalid_input", "no tasks", "no_tasks")),
-    });
-    await f.signIn.login(SERVER, EMAIL, "pw");
-    expect(await f.signIn.key(KEY)).toEqual({ step: "upload" });
-  });
-
   it("a join that needs a mode asks (rejoin only for a device that synced before)", async () => {
     const f = fakes({}, {}, { joinSession: () => Promise.reject(err("invalid_input", "x", "choose_join")) });
     await f.signIn.login(SERVER, EMAIL, "pw");
     expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: false });
-  });
-
-  it("a join to an account without tasks asks to upload", async () => {
-    const f = fakes({}, {}, { joinSession: () => Promise.reject(err("unknown_account")) });
-    await f.signIn.login(SERVER, EMAIL, "pw");
-    expect(await f.signIn.key(KEY)).toEqual({ step: "upload" });
   });
 
   it("a history mismatch asks with rejoin recommended", async () => {
@@ -542,14 +521,6 @@ describe("changesAdded", () => {
       expect(f.log).toContain("join last=null mode=null");
       expect(f.kv.get("lastUid")).toBe(UID_B);
       expect(f.kv.get("lastEmail")).toBe(EMAIL);
-    });
-
-    it("remove_local does not clear while an upload to another server is pending", async () => {
-      const f = fakes(synced(), { local: true, uid: UID_B, pendingUpload: "https://elsewhere.example.com/sync" });
-      await f.signIn.login(SERVER, EMAIL, "pw");
-      await f.signIn.continue("remove_local");
-      expect(await f.signIn.key(KEY)).toEqual({ step: "upload_pending", server: "https://elsewhere.example.com/sync" });
-      expect(f.log).not.toContain("clear");
     });
 
     it("cancel_stores_nothing", async () => {

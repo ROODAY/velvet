@@ -4,7 +4,7 @@
 use crate::keys::{MODIFIED, STATUS};
 use crate::model::TaskStatus;
 use crate::model::{Freq, ListKey, MoveTo, NewTask, RepeatEnd, RepeatRule, TaskId, TaskPatch};
-use crate::store::Store;
+use crate::store::{How, Store};
 use crate::sync::{Connection, SyncConfig};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -233,6 +233,12 @@ async fn is_own(s: &mut Mem, has: Uuid, cloud: &Cloud) -> bool {
     let last = (!has.is_nil()).then_some(has);
     let there = there.unwrap().renewed;
     last.is_none() || s.is_own(now, last, &there).await.unwrap()
+}
+
+/// [`Store::upload`] to the account of `cloud`.
+async fn upload_all(s: &mut Mem, cloud: &Cloud) -> crate::Result<crate::sync::SyncOutcome> {
+    s.syncs_with(Some(cloud.backup().account));
+    s.sync_how(&mut cloud.server(), false, How::Upload).await
 }
 
 async fn sync_in_turn(a: &mut Mem, b: &mut Mem, a_first: bool, cloud: &Cloud) {
@@ -1063,6 +1069,86 @@ async fn stopped_halfway_it_goes_on() {
     }
 }
 
+/// A first upload stopped after a part of it; another device took that part and
+/// removed a task of it outright, as Taskwarrior does. It doesn't come back.
+#[tokio::test]
+async fn a_task_purged_during_an_upload_stays_away() {
+    for how in [How::Upload, How::Own] {
+        for loses_answer in [true, false] {
+            let cloud = Cloud::new(false);
+            let (mut a, mut b) = (open().await, open().await);
+            for n in 0..30 {
+                let mut t = task(&format!("big {n}"), &ListKey::MyTasks);
+                t.details = "x".repeat(100_000);
+                a.add_task(t).await.unwrap();
+            }
+            cloud.dies_after(Some(1));
+            cloud.0.borrow_mut().loses_answer = loses_answer;
+            let server = &mut cloud.server();
+            a.syncs_with(Some(Uuid::nil()));
+            a.sync_how(server, false, how).await.unwrap_err();
+            cloud.dies_after(None);
+            sync(&mut b, &cloud).await;
+            let gone = b.index().tasks.values().next().unwrap().id;
+            let mut purge = Operations::new();
+            let data = b.load_data(gone.0).await.unwrap();
+            data.unwrap().delete(&mut purge);
+            b.commit_as_is(purge).await.unwrap();
+            sync(&mut b, &cloud).await;
+            a.sync_how(server, false, how).await.unwrap();
+            assert_same(&mut [&mut a, &mut b], &cloud).await;
+            assert_eq!(titles(&a).len(), 29);
+            assert!(!a.index().tasks.contains_key(&gone));
+        }
+    }
+}
+
+/// Stopped at each request, an upload changes nothing here, and the next one
+/// goes on.
+#[tokio::test]
+async fn an_upload_stopped_at_any_request_goes_on() {
+    for big in [false, true] {
+        for stop in 0.. {
+            let (old, new) = (Cloud::new(true), Cloud::new(true));
+            new.0.borrow_mut().held.account = Uuid::from_u128(9);
+            let (mut a, _, _) = t1_t2_t3(&old).await;
+            for e in a.journal_new().iter_mut() {
+                e.account = Some(Uuid::nil());
+            }
+            if big {
+                for n in 0..30 {
+                    let mut t = task(&format!("big {n}"), &ListKey::MyTasks);
+                    t.details = "x".repeat(100_000);
+                    a.add_task(t).await.unwrap();
+                }
+            }
+            let (was, before) = (a.unsynced_and_base().await.unwrap(), records(&mut a).await);
+            new.0.borrow_mut().unread_after = Some(stop);
+            let done = upload_all(&mut a, &new).await.is_ok();
+            new.0.borrow_mut().unread_after = None;
+            if !done {
+                let now = a.unsynced_and_base().await.unwrap();
+                // Unless it went over already, as all is there.
+                assert!(now == was || new.backup().versions.iter().any(|v| v.0 == now.1));
+                assert_eq!(records(&mut a).await, before);
+                // To the old account and back.
+                a.syncs_with(Some(Uuid::nil()));
+                sync(&mut a, &old).await;
+                assert_same(&mut [&mut a], &old).await;
+                a.add_task(task("since", &ListKey::MyTasks)).await.unwrap();
+                upload_all(&mut a, &new).await.unwrap();
+            }
+            assert_same(&mut [&mut a], &new).await;
+            let count = 3 + 30 * usize::from(big) + usize::from(!done);
+            assert_eq!(titles(&a).len(), count);
+            if done {
+                assert!(stop > 4, "{stop}");
+                break;
+            }
+        }
+    }
+}
+
 /// Another process (`velvet add`) may change the tasks while they are combined:
 /// then nothing is committed, and it is worked out again.
 #[tokio::test]
@@ -1401,6 +1487,24 @@ async fn comes_back(s: &mut Mem, has: &mut Uuid, cloud: &Cloud, dice: &mut Dice,
     cloud.0.borrow_mut().unread_after = None;
 }
 
+/// An upload that stops anywhere before its end, which changes nothing here.
+async fn upload_that_fails(s: &mut Mem, cloud: &Cloud, luck: &mut Dice) {
+    let before = (s.unsynced_and_base().await.unwrap(), records(s).await);
+    if luck.roll(2) == 0 {
+        cloud.dies_after(Some(0));
+        cloud.0.borrow_mut().loses_answer = luck.roll(2) == 0;
+    }
+    // Two more reads than versions, and it has everything.
+    let reads = luck.roll(cloud.backup().versions.len() + 3);
+    cloud.0.borrow_mut().unread_after = Some(reads);
+    let out = upload_all(s, cloud).await;
+    cloud.dies_after(None);
+    cloud.0.borrow_mut().unread_after = None;
+    assert!(out.is_err());
+    let now = (s.unsynced_and_base().await.unwrap(), records(s).await);
+    assert_eq!(now, before);
+}
+
 /// What happens in a run at random.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Run {
@@ -1434,6 +1538,10 @@ async fn one_run(seed: u64, snapshots: bool, run: Run) {
     // got a new key.
     let first = Store::open(InMemoryStorage::new(), chrono_tz::UTC).await;
     let mut devices = vec![first.unwrap(), open().await, open().await];
+    // Another account, which some begin to fill now and then.
+    let elsewhere = Cloud::new(snapshots);
+    elsewhere.0.borrow_mut().held.account = Uuid::from_u128(9);
+    let mut luck = Dice(dice.0 ^ 0xFF);
     cloud.0.borrow_mut().held.account = Uuid::from_u128(1);
     // Each one's last account.
     let mut has = vec![Uuid::from_u128(1); 3];
@@ -1460,6 +1568,9 @@ async fn one_run(seed: u64, snapshots: bool, run: Run) {
         let n = dice.roll(devices.len());
         let s = &mut devices[n];
         at(s, step as i64 * 10 + off[n]);
+        if luck.roll(8) == 0 {
+            upload_that_fails(s, &elsewhere, &mut luck).await;
+        }
         match dice.roll(16) {
             0..10 => {
                 change(s, &mut dice, step, &work).await;
@@ -1549,6 +1660,22 @@ async fn one_run(seed: u64, snapshots: bool, run: Run) {
             want,
             "seed {seed}, {run:?}: device {n} differs"
         );
+    }
+    // The one that began it goes on, and nobody else.
+    let to = elsewhere.backup();
+    for s in &mut devices {
+        let id = s.upload_to(to.account).await.unwrap();
+        let server = &mut elsewhere.server();
+        let begun = crate::restore::begun_by(server.as_mut(), id).await;
+        if begun.unwrap() != crate::restore::Begun::Elsewhere {
+            upload_all(s, &elsewhere).await.unwrap();
+            let mut fresh = open().await;
+            sync(&mut fresh, &elsewhere).await;
+            assert_eq!(records(&mut fresh).await, want, "seed {seed}, {run:?}");
+            break;
+        }
+        assert!(upload_all(s, &elsewhere).await.is_err());
+        assert_eq!(records(s).await, want, "seed {seed}, {run:?}");
     }
     let (_, journal) = known(&mut fresh).await;
     for (uuid, property, value, at) in replaced {

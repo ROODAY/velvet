@@ -21,9 +21,7 @@ enum SyncStatus {
   syncing,
   offline,
   rejected,
-  unknownAccount,
   historyMismatch,
-  uploadPending,
   error,
 
   /// The session is gone (revoked, expired, or the key replaced elsewhere):
@@ -186,9 +184,6 @@ class Attempt {
   final int leftOut;
   final int putBack;
 
-  /// With [SyncStatus.uploadPending]: the server the unfinished upload is
-  /// for.
-  final String? pendingUpload;
   final KeySettled? keySettled;
   final String? failure;
 
@@ -199,7 +194,6 @@ class Attempt {
     this.applied = 0,
     this.leftOut = 0,
     this.putBack = 0,
-    this.pendingUpload,
     this.keySettled,
     this.failure,
   });
@@ -213,7 +207,6 @@ class Attempt {
           applied: applied,
           leftOut: leftOut,
           putBack: putBack,
-          pendingUpload: pendingUpload,
           keySettled: k,
           failure: failure,
         );
@@ -405,18 +398,11 @@ Future<Attempt> _failed(SessionDeps deps, SignedSession x, Object e) async {
       return _rejectedWhy(deps, x);
     case 'sync_unreachable':
       return const Attempt(SyncStatus.offline);
-    case 'upload_pending':
-      return Attempt(
-        SyncStatus.uploadPending,
-        pendingUpload: await _pendingUpload(deps.engine),
-      );
     case 'account' when e.code == 'account_disabled':
       return const Attempt(SyncStatus.disabled);
   }
-  // The core's join and rejoin refusals: a join that needs a mode, and a
-  // rejoin onto a server without the account's tasks (offer the upload).
+  // The core's join refusal: it needs a mode.
   if (e.code == 'choose_join') return const Attempt(SyncStatus.historyMismatch);
-  if (e.code == 'no_tasks') return const Attempt(SyncStatus.unknownAccount);
   final status = statusFor(e.kind);
   return Attempt(status, failure: status == SyncStatus.error ? e.kind : null);
 }
@@ -476,23 +462,13 @@ Attempt _otherFailure(Object e) {
   return Attempt(SyncStatus.error, failure: e.runtimeType.toString());
 }
 
-Future<String?> _pendingUpload(EngineApi engine) async {
-  try {
-    return await engine.pendingUpload();
-  } on Object {
-    return null;
-  }
-}
-
 /// The status of an error kind (the web's `syncStatusFor`); an unknown kind
 /// is an error.
 SyncStatus statusFor(String kind) => switch (kind) {
   // Never an error to the person: offline, last synced unchanged.
   'sync_unreachable' => SyncStatus.offline,
   'sync_rejected' => SyncStatus.rejected,
-  'unknown_account' => SyncStatus.unknownAccount,
   'history_mismatch' => SyncStatus.historyMismatch,
-  'upload_pending' => SyncStatus.uploadPending,
   'signed_out' => SyncStatus.signedOut,
   'rotation_in_progress' => SyncStatus.rotationInProgress,
   'email_unconfirmed' => SyncStatus.emailUnconfirmed,

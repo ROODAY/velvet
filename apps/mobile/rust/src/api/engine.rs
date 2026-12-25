@@ -303,17 +303,6 @@ pub async fn rejoin(cfg: SessionConfigDto) -> BridgeResult<RejoinDto> {
     })
 }
 
-/// Uploads this replica to the session's server, which must have no data
-/// for the account (the core probes and refuses otherwise: `invalid_input`,
-/// or `sync_unreachable` / `sync_rejected` for those answers).
-pub async fn upload_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto> {
-    let c = session_config(cfg)?;
-    let e = engine()?;
-    let _hold = hold()?;
-    // The core probes the server first, which is not `Send`.
-    on_own_thread(move || async move { Ok(e.upload_to_server(c.sync).await?.into()) }).await
-}
-
 /// Starts a key rotation and uploads the account's tasks under a new key
 /// (`rotation::prepare`). Keep the pending key until `rotate_commit` says
 /// what happened. A failure changed nothing on this device.
@@ -370,13 +359,6 @@ pub fn has_local_data() -> BridgeResult<bool> {
         .values()
         .any(|t| t.status != velvet_core::TaskStatus::Deleted)
         || idx.lists.values().any(|l| !l.deleted))
-}
-
-/// The server an unfinished `upload_session` is for (normalized), if any.
-/// While there is one, syncs and joins to it retry the upload; to any other
-/// server they fail with `upload_pending`, except a `KeepRemote` join.
-pub async fn pending_upload() -> BridgeResult<Option<String>> {
-    Ok(engine()?.pending_upload().await?)
 }
 
 #[cfg(test)]
@@ -599,7 +581,6 @@ mod tests {
         send(check_join_session(cfg(), None));
         send(join_session(cfg(), None, None));
         send(rejoin(cfg()));
-        send(upload_session(cfg()));
         send(rotate_prepare(cfg(), s()));
         send(clear());
         send(super::super::keys::check_moved_session(cfg()));

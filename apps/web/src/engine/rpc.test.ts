@@ -6,7 +6,7 @@ describe("toErrorBody", () => {
     expect(toErrorBody(new Error(JSON.stringify({ kind: "sync_rejected", message: "no" })))).toEqual({ kind: "sync_rejected", message: "no" });
   });
   it("passes the server-setting kinds through", () => {
-    for (const kind of ["unknown_account", "history_mismatch", "upload_pending"] as const) {
+    for (const kind of ["unknown_account", "history_mismatch"] as const) {
       expect(toErrorBody(new Error(JSON.stringify({ kind, message: "m" })))).toEqual({ kind, message: "m" });
     }
   });
@@ -27,17 +27,15 @@ describe("toErrorBody", () => {
 describe("syncStatusFor", () => {
   it("gives each sync error kind its status", () => {
     expect(syncStatusFor("sync_rejected")).toBe("rejected");
-    expect(syncStatusFor("unknown_account")).toBe("unknown_account");
     expect(syncStatusFor("history_mismatch")).toBe("history_mismatch");
     expect(syncStatusFor("sync_unreachable")).toBe("offline");
-    expect(syncStatusFor("upload_pending")).toBe("upload_pending");
     expect(syncStatusFor("signed_out")).toBe("signed_out");
     expect(syncStatusFor("rotation_in_progress")).toBe("rotation_in_progress");
     expect(syncStatusFor("email_unconfirmed")).toBe("email_unconfirmed");
     expect(syncStatusFor("update_required")).toBe("update_required");
   });
   it("shows any other failure as one, not as idle", () => {
-    for (const kind of ["invalid_input", "storage", "corrupt"] as const) expect(syncStatusFor(kind)).toBe("error");
+    for (const kind of ["invalid_input", "unknown_account", "storage", "corrupt"] as const) expect(syncStatusFor(kind)).toBe("error");
   });
 });
 

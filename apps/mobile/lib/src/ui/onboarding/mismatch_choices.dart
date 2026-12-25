@@ -17,22 +17,18 @@ const rejoinHelp =
 /// server's tasks" (asks first with [ReplaceDeviceDialog]: it drops this
 /// device's unsynced changes) or "Merge" (at once). Never "keep this
 /// device's", which would replace other devices' tasks on the server.
-/// [onChoose] gets the confirmed mode. With [onRetryUpload] (an unfinished
-/// upload, `upload_pending`) "Retry the upload" replaces "Merge", which would
-/// sync the replica the upload rebuilt. [rejoin] (a device that synced with
+/// [onChoose] gets the confirmed mode. [rejoin] (a device that synced with
 /// the account before) adds "Add this device's changes" after "Merge".
 class MismatchChoices extends StatelessWidget {
   const MismatchChoices({
     super.key,
     required this.busy,
     required this.onChoose,
-    this.onRetryUpload,
     this.rejoin = false,
   });
 
   final bool busy;
   final void Function(JoinModeDto mode) onChoose;
-  final VoidCallback? onRetryUpload;
   final bool rejoin;
 
   Future<void> _keepRemote(BuildContext context) async {
@@ -57,17 +53,11 @@ class MismatchChoices extends StatelessWidget {
               onPressed: busy ? null : () => _keepRemote(context),
               child: const Text("Use the server's tasks"),
             ),
-            if (onRetryUpload case final retry?)
-              OutlinedButton(
-                onPressed: busy ? null : retry,
-                child: const Text('Retry the upload'),
-              )
-            else
-              OutlinedButton(
-                onPressed: busy ? null : () => onChoose(JoinModeDto.merge),
-                child: const Text('Merge'),
-              ),
-            if (onRetryUpload == null && rejoin)
+            OutlinedButton(
+              onPressed: busy ? null : () => onChoose(JoinModeDto.merge),
+              child: const Text('Merge'),
+            ),
+            if (rejoin)
               OutlinedButton(
                 onPressed: busy ? null : () => onChoose(JoinModeDto.rejoin),
                 child: const Text(rejoinLabel),
@@ -76,10 +66,8 @@ class MismatchChoices extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          onRetryUpload == null
-              ? "Use the server's tasks: $keepServerHelp Merge: $mergeHelp"
-                    "${rejoin ? ' $rejoinLabel: $rejoinHelp' : ''}"
-              : "Use the server's tasks: $keepServerHelp",
+          "Use the server's tasks: $keepServerHelp Merge: $mergeHelp"
+          "${rejoin ? ' $rejoinLabel: $rejoinHelp' : ''}",
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ],

@@ -47,9 +47,24 @@ pub(crate) struct Entry {
     /// From before the first sync noted here ([`super::Store::read_earlier`]).
     #[serde(rename = "e", default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) earlier: bool,
+    /// Not a sync: an upload this device began, while it had the account
+    /// `account`.
+    #[serde(rename = "u", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) upload: Option<Upload>,
     /// When properties were changed (nanoseconds), by record.
     #[serde(rename = "t")]
     times: BTreeMap<Uuid, BTreeMap<i64, Vec<String>>>,
+}
+
+/// An upload of all this device has to an account without tasks. The device
+/// itself stays as it is until the account has everything, so only this says
+/// that the part of it that is there already is this device's own.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Upload {
+    /// The first version sent has it ([`crate::restore::signed`]).
+    pub(crate) id: Uuid,
+    /// The client id of the account it goes to.
+    pub(crate) to: Uuid,
 }
 
 /// What an operation did, for the journal.
@@ -104,7 +119,17 @@ impl Entry {
             parent,
             versions,
             earlier: false,
+            upload: None,
             times: grouped(all),
+        }
+    }
+
+    /// Notes that `upload` begins, while the device has the account `account`.
+    pub(crate) fn began(upload: Upload, account: Option<Uuid>) -> Entry {
+        Entry {
+            account,
+            upload: Some(upload),
+            ..Default::default()
         }
     }
 
@@ -112,6 +137,13 @@ impl Entry {
     pub(crate) fn end(&self) -> Uuid {
         self.versions.last().copied().unwrap_or(self.parent)
     }
+}
+
+/// The account of the replica these are about, as of its last sync. One that
+/// had nothing yet says nothing: a first upload may never have got there.
+pub(crate) fn account(entries: &[Entry]) -> Option<Uuid> {
+    let mut syncs = entries.iter().rev().filter(|e| !e.end().is_nil());
+    syncs.find_map(|e| e.account)
 }
 
 fn grouped<'a>(
@@ -163,7 +195,7 @@ impl Line {
 fn lines(entries: &[Entry]) -> (Vec<Vec<&Entry>>, Vec<&Entry>) {
     let mut lines: Vec<Vec<&Entry>> = Vec::new();
     let mut earlier: Vec<&Entry> = Vec::new();
-    for e in entries {
+    for e in entries.iter().filter(|e| e.upload.is_none()) {
         if e.earlier {
             if earlier.last().is_some_and(|l| l.end() != e.parent) {
                 earlier.clear();
@@ -294,6 +326,7 @@ fn compact(entries: &[Entry]) -> Vec<Entry> {
             parent: line.start,
             versions: l.iter().flat_map(|e| e.versions.clone()).collect(),
             earlier: false,
+            upload: None,
             times: grouped(times),
         }
     };
@@ -312,6 +345,7 @@ fn compact(entries: &[Entry]) -> Vec<Entry> {
         e.earlier = true;
         out.push(e);
     }
+    out.extend(entries.iter().filter(|e| e.upload.is_some()).cloned());
     out
 }
 
@@ -587,6 +621,30 @@ mod tests {
             assert!(j.is_whole() && j.saw(v(1)) && j.saw_before(v(1)) && !j.saw_before(v(101)));
             assert_eq!((at(&j, STATUS), at(&j, "b")), (None, Some(9)));
         }
+    }
+
+    /// An upload that was begun isn't a sync, and is never forgotten.
+    #[test]
+    fn a_begun_upload_changes_nothing_else() {
+        let upload = Upload {
+            id: v(5),
+            to: v(78),
+        };
+        let mut all = vec![entry(0, "a", 5), entry(1, "b", 7)];
+        all.insert(1, Entry::began(upload, Some(v(77))));
+        all.push(Entry::began(upload, None));
+        for all in [compact(&all), all] {
+            let j = Journal::new(&all, v(2));
+            assert!(j.is_whole() && j.saw(v(1)));
+            assert_eq!((at(&j, "a"), at(&j, "b")), (Some(5), Some(7)));
+            assert_eq!(account(&all), Some(v(77)));
+            let uploads = all.iter().filter(|e| e.upload == Some(upload));
+            assert_eq!(uploads.count(), 2);
+        }
+        // An account that nothing was in yet isn't this device's.
+        let none = std::iter::empty();
+        let empty = Entry::new(Some(v(9)), v(0), vec![], none);
+        assert_eq!(account(&[empty]), None);
     }
 
     #[cfg(feature = "native")]

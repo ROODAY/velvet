@@ -291,12 +291,6 @@ void main() {
       SyncStatus.rejected,
     );
     expect(
-      await after(
-        const VelvetException('invalid_input', 'no', code: 'no_tasks'),
-      ),
-      SyncStatus.unknownAccount,
-    );
-    expect(
       await after(const VelvetException('history_mismatch', 'no')),
       SyncStatus.historyMismatch,
     );
@@ -412,17 +406,6 @@ void main() {
     expect(r.sync.takeReplayed(), isNull);
     await Future<void>.delayed(Duration.zero);
     expect(changed, 1);
-  });
-
-  test('upload_pending names the server and offers the offer', () async {
-    final r = await rig(DeviceMode.synced);
-    r.engine
-      ..pendingUploadResult = newServer
-      ..fail('syncSession', const VelvetException('upload_pending', 'no'));
-    await r.sync.syncNow();
-    expect(r.sync.status, SyncStatus.uploadPending);
-    expect(r.sync.mismatchOffer, isTrue);
-    expect(r.sync.unfinishedUploadTo, newServer);
   });
 
   test('the mismatch offer stays up while a later sync runs', () async {

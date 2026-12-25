@@ -570,11 +570,10 @@ one device that has your tasks and:
    [Create your account](#create-your-account)), or sign up if it allows that.
 2. On the device with your tasks, sign out (**Settings → Account and devices**,
    keep the device's tasks) and sign in at the new address with your password and
-   your 24 words. The server has no tasks for the account, so the device offers
-   **Upload this device's tasks**: take it. On the CLI:
-   `velvet login --server <new address> --email you@example.com --upload`. If
-   the upload stops part way, that device syncs only with the new address until
-   it finishes: sign in there again to retry.
+   your 24 words. The server has no tasks for the account, so the device uploads
+   its own. On the CLI:
+   `velvet login --server <new address> --email you@example.com`. If the upload
+   stops part way, sign in there again: it goes on.
 3. Set up every other device at the new address, with a setup code or by
    signing in. Each one's history no longer matches the server's, so it offers
    **Use the server's tasks** (it asks first, then replaces this device's
