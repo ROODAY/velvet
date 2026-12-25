@@ -17,7 +17,7 @@ use velvet_core::VelvetError;
 use velvet_core::account::{
     AccountApi, EXPIRY_DATE_FORMAT, ReqwestHttp, SessionInfo, SignedIn, TokenExpiry,
 };
-use velvet_core::engine::Engine;
+use velvet_core::engine::{Engine, is_choose_join};
 use velvet_core::join::JoinMode;
 use velvet_core::key::{EncryptionKey, KeyFormat, parse_key};
 use velvet_core::pairing::{PairCode, SCHEME};
@@ -219,6 +219,7 @@ fn other_account_answer(
     if let Some(l) = args.local {
         return Ok(Some(l));
     }
+    let discard = matches!(args.mode, Some(LoginMode::Join(JoinMode::KeepRemote)));
     let other = last_account
         .map(|a| a.email)
         .or_else(|| files::read_account(dir).map(|a| a.email))
@@ -242,6 +243,7 @@ fn other_account_answer(
     eprintln!("2. Remove them from this device (changes that never synced are lost)");
     eprintln!("3. Cancel");
     match prompt::line("Choose 1, 2 or 3 [3]: ")?.as_str() {
+        "1" if discard => bail!("--keep-server discards this device's tasks. Nothing was changed."),
         "1" => Ok(Some(LocalTasks::Add)),
         "2" => Ok(Some(LocalTasks::Remove)),
         _ => bail!("Cancelled. Nothing was changed."),
@@ -554,6 +556,14 @@ async fn signed_in(
             // since, it puts back.
             engine.join(cfg, last, None).await.map_err(explain)?
         }
+        // "Add them" says to keep both: nothing more to ask.
+        None if local == Some(LocalTasks::Add) => {
+            let joined = match engine.join(cfg.clone(), last, None).await {
+                Err(e) if is_choose_join(&e) => engine.join(cfg, last, Some(JoinMode::Merge)).await,
+                joined => joined,
+            };
+            joined.map_err(explain)?
+        }
         None if rotated => {
             let (out, did) = rejoin(engine, cfg).await.map_err(explain)?;
             replayed = did;
@@ -570,9 +580,7 @@ async fn signed_in(
                 here_before && last.is_some_and(|l| l != client_id) && found == KeyCheck::Unlocks;
             let check = engine.check_join(cfg.clone(), last).await?;
             if check.ask || (replaced && !check.same_account) {
-                return Err(anyhow!(if local == Some(LocalTasks::Add) {
-                    add_to_account_question(args.paired)
-                } else if args.paired {
+                return Err(anyhow!(if args.paired {
                     join_question_paired(here_before)
                 } else {
                     join_question(here_before)
@@ -1005,19 +1013,6 @@ pub fn other_tasks_question(paired: bool) -> String {
     };
     format!(
         "This account holds other tasks than the ones this device synced (it may have been deleted and created again), so `--rejoin` would mix the two. {rerun} with {OTHER_CHOICES}."
-    )
-}
-
-/// The question when this device's tasks are another account's and are to be
-/// added to one that has tasks: a rejoin would be refused.
-fn add_to_account_question(paired: bool) -> String {
-    let rerun = if paired {
-        "make a new pairing code (this one is used up) and run `velvet join <code>`"
-    } else {
-        "rerun `velvet login`"
-    };
-    format!(
-        "This account already has tasks: {rerun} with --add-local-tasks and --merge (keeps both sides' tasks), or with --remove-local-tasks (removes this device's tasks)."
     )
 }
 
