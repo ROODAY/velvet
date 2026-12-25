@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::accounts::api::new_client_id;
 use crate::accounts::db::{Account, DbError, EmailPurpose};
 use crate::accounts::rotation::{lock_account, purge_and_delete};
-use crate::accounts::secret::{dummy_hash, normalize_email};
+use crate::accounts::secret::{dummy_hash, normalize_email, normalize_new_email};
 use crate::{AppState, Config, SignupMode, VelvetServer, mail, ms, now_ms};
 
 const USAGE: &str = "usage: velvet-server admin <command>
@@ -97,7 +97,8 @@ async fn command(args: &[String], cfg: &Config, out: &mut impl Write) -> Result<
 }
 
 async fn create_user(state: &AppState, out: &mut impl Write, email: &str) -> Result<(), String> {
-    let email = normalize_email(email).map_err(|_| format!("{email} isn't an email address."))?;
+    let email =
+        normalize_new_email(email).map_err(|_| format!("{email} isn't an email address."))?;
     // No password matches the dummy hash: the owner sets one with the link.
     let account = match state
         .db

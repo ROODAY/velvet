@@ -472,9 +472,11 @@ impl VelvetServer {
         }
     }
 
-    /// Purges every client id in `pending_purges` (a purge that failed when
-    /// an account was deleted or a rotation ended), each under its own
-    /// exclusive lock, and forgets the ones that worked.
+    /// Purges every client id in `pending_purges` (a purge that failed, or
+    /// that a stop cut off, when an account was deleted or a rotation ended),
+    /// each under its own exclusive lock, and forgets the ones that worked.
+    /// A commit in progress holds the old id's lock until its own purge is
+    /// done, so this waits for it; purging an id again does nothing.
     async fn retry_purges(&self) {
         let state = &self.state;
         let pending = match state.db.pending_purges().await {

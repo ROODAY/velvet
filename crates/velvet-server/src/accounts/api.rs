@@ -33,13 +33,15 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
+use tokio::sync::OwnedRwLockReadGuard;
 use tracing::error;
 use uuid::Uuid;
 
 use super::db::{Account, DbError, EmailPurpose, Lookup, Session, SessionKind};
 use super::scopes::Scopes;
 use super::secret::{
-    check_name, check_password_rules, hash_password, normalize_email, verify_password,
+    MAX_EMAIL_BYTES, check_name, check_password_rules, hash_password, normalize_email,
+    normalize_new_email, verify_password,
 };
 use super::{pairing, rotation};
 use crate::config::SignupMode;
@@ -479,7 +481,8 @@ async fn signup(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let per_hour = state.cfg.limits.rate_signup_per_hour;
     limit(&state, &format!("signup:{ip}"), per_hour, HOUR)?;
     let body: SignupBody = read_json(body).await?;
-    normalize_email(&body.email).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))?;
+    normalize_new_email(&body.email)
+        .map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))?;
     password_rules(&state, &body.password)?;
     let device_name = check_name(&body.device_name)?;
     // In invite mode the invite is used up in the same transaction as the
@@ -586,7 +589,11 @@ async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let body: LoginBody = read_json(body).await?;
     let device_name = check_name(&body.device_name)?;
     let limits = &state.cfg.limits;
-    let email = normalize_email(&body.email).unwrap_or_else(|_| body.email.trim().to_lowercase());
+    // The limiter keeps its keys, so text of any length must not become one.
+    let email = normalize_email(&body.email)
+        .ok()
+        .filter(|email| email.len() <= MAX_EMAIL_BYTES)
+        .unwrap_or_else(|| "invalid".to_string());
     limit(
         &state,
         &format!("login-ip:{ip}"),
@@ -780,10 +787,9 @@ async fn password(State(state): State<Arc<AppState>>, req: Request) -> ApiResult
     )
     .await?;
     let notice = Notice::prepare(&state, ids).await;
-    state.db.set_password(caller.account.id, &phc).await?;
     state
         .db
-        .revoke_listed(caller.account.id, &body.revoke, caller.session.id)
+        .change_password(caller.account.id, &phc, &body.revoke, caller.session.id)
         .await?;
     notice.send(&state);
     no_content()
@@ -813,16 +819,17 @@ fn token_invalid() -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, "token_invalid")
 }
 
-/// Marks the account's address confirmed, holding its client id's lock
-/// shared (not across Argon2), so the sweeper's exclusive section can't
-/// interleave.
-async fn confirm_address(state: &AppState, account_id: i64) -> Result<(), ApiError> {
-    let _writes = match state.db.account_by_id(account_id).await? {
+/// The account's client id's lock, shared: hold it while confirming the
+/// address (not across Argon2), so the sweeper's exclusive section can't
+/// interleave. `None` if the account is gone.
+async fn confirm_lock(
+    state: &AppState,
+    account_id: i64,
+) -> Result<Option<OwnedRwLockReadGuard<()>>, ApiError> {
+    Ok(match state.db.account_by_id(account_id).await? {
         Some(account) => Some(state.sync_writes.write_for(account.client_id).await),
         None => None,
-    };
-    state.db.set_verified(account_id, true).await?;
-    Ok(())
+    })
 }
 
 /// `POST verify {token}`: the verification link confirms the address.
@@ -833,7 +840,8 @@ async fn verify_email(State(state): State<Arc<AppState>>, body: Body) -> ApiResu
         .take_email_token(&body.token, EmailPurpose::Verify, state.now_ms())
         .await?
         .ok_or_else(token_invalid)?;
-    confirm_address(&state, taken.account_id).await?;
+    let _writes = confirm_lock(&state, taken.account_id).await?;
+    state.db.set_verified(taken.account_id, true).await?;
     no_content()
 }
 
@@ -860,28 +868,31 @@ struct EmailOnly {
     email: String,
 }
 
-/// `POST reset/request {email}`: always `202`. With SMTP, a verified
-/// address gets a reset link, at most `RATE_RESET_PER_HOUR` an hour.
-async fn reset_request(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
+/// `POST reset/request {email}`: `202` whether or not the address has an
+/// account, or `429` past `RATE_LOGIN_IP_PER_MIN` from one IP. With SMTP, a
+/// verified address gets a reset link, at most `RATE_RESET_PER_HOUR` an hour.
+async fn reset_request(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let (parts, body) = req.into_parts();
+    let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
+    let per_min = state.cfg.limits.rate_login_ip_per_min;
+    limit(&state, &format!("reset-ip:{ip}"), per_min, MINUTE)?;
     let body: EmailOnly = read_json(body).await?;
     let accepted = Ok(StatusCode::ACCEPTED.into_response());
     if state.mailer.is_none() {
         return accepted;
     }
-    let Ok(email) = normalize_email(&body.email) else {
-        return accepted;
-    };
-    let per_hour = state.cfg.limits.rate_reset_per_hour;
-    if !state
-        .limiter
-        .check(&format!("reset:{email}"), per_hour, HOUR)
-    {
-        return accepted;
-    }
-    let Some(account) = state.db.account_by_email(&email).await? else {
+    let Some(account) = state.db.account_by_email(&body.email).await? else {
         return accepted;
     };
     if !account.email_verified {
+        return accepted;
+    }
+    // Keyed by account, so an address without one takes no memory.
+    let per_hour = state.cfg.limits.rate_reset_per_hour;
+    if !state
+        .limiter
+        .check(&format!("reset:{}", account.id), per_hour, HOUR)
+    {
         return accepted;
     }
     let now = state.now_ms();
@@ -903,27 +914,29 @@ struct ResetBody {
 
 /// `POST reset/confirm {token, new_password}`: sets the password, confirms
 /// the address, revokes every session of the account and uses up its other
-/// email links (a second reset link, an operator's set-password link).
+/// email links (a second reset link, an operator's set-password link), all in
+/// one step. A failed try, `503 busy` included, leaves the link usable.
 async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
     let body: ResetBody = read_json(body).await?;
-    // Checked first, so a refused password doesn't use the link up.
     password_rules(&state, &body.new_password)?;
-    let taken = state
+    // Before hashing, so an invalid link stays cheap.
+    let account = state
         .db
-        .take_email_token(&body.token, EmailPurpose::Reset, state.now_ms())
+        .reset_token_account(&body.token, state.now_ms())
         .await?
         .ok_or_else(token_invalid)?;
     let phc = hash(&state, body.new_password).await?;
-    let ids = session_ids(&state, taken.account_id, 0, None).await?;
+    let _writes = confirm_lock(&state, account).await?;
+    let ids = session_ids(&state, account, 0, None).await?;
     let notice = Notice::prepare(&state, ids).await;
-    state.db.set_password(taken.account_id, &phc).await?;
-    confirm_address(&state, taken.account_id).await?;
-    state.db.revoke_sessions(taken.account_id, None).await?;
-    notice.send(&state);
-    state
+    if !state
         .db
-        .use_email_tokens(taken.account_id, state.now_ms())
-        .await?;
+        .reset_password(&body.token, &phc, state.now_ms())
+        .await?
+    {
+        return Err(token_invalid());
+    }
+    notice.send(&state);
     no_content()
 }
 

@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 
 use common::{TestServer, WEB_URL, add_version, now_ms};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 use uuid::Uuid;
 use velvet_server::accounts::db::EmailPurpose;
 use velvet_server::mail::{Mail, MemoryMailer};
-use velvet_server::{Config, ManualClock, SignupMode, VelvetServer};
+use velvet_server::{Config, DB_FILE, ManualClock, SignupMode, VelvetServer};
 
 const PASSWORD: &str = "correct horse";
 const NEW_PASSWORD: &str = "battery staple";
@@ -638,6 +639,138 @@ async fn reset_request_is_202_for_unknown_unverified_and_verified() {
         assert_eq!(reset_request(s, "verified@example.com").await.status, 202);
     }
     assert_eq!(m.sent().await.len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reset_requests_are_limited_per_ip() {
+    let m = mailing(true, true).await;
+    let s = &m.server;
+    for n in 0..30 {
+        let r = reset_request(s, &format!("nobody{n}@example.com")).await;
+        assert_eq!(r.status, 202, "{n}: {}", r.body);
+    }
+    let r = reset_request(s, "somebody@example.com").await;
+    assert_eq!((r.status, r.error()), (429, "rate_limited"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_over_254_bytes_cannot_sign_up() {
+    let m = mailing(true, true).await;
+    let s = &m.server;
+    let address = |len: usize| format!("{}@example.com", "a".repeat(len - "@example.com".len()));
+    let r = signup(s, &address(255)).await;
+    assert_eq!((r.status, r.error()), (400, "email_invalid"));
+    assert_eq!(reset_request(s, &address(300)).await.status, 202);
+    assert!(m.sent().await.is_empty());
+    assert_eq!(signup(s, &address(254)).await.status, 201);
+}
+
+/// Accounts made before the length limit keep working.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_with_a_longer_address_still_signs_in_and_resets() {
+    let dir = TempDir::new().unwrap();
+    let m = mailing_with(Some(dir.path()), true, true).await;
+    let s = &m.server;
+    let id = account(s, "ana@example.com", true).await;
+    let long = format!("{}@example.com", "a".repeat(300));
+    rusqlite::Connection::open(dir.path().join(DB_FILE))
+        .unwrap()
+        .execute(
+            "UPDATE accounts SET email = ?2 WHERE id = ?1",
+            rusqlite::params![id, long],
+        )
+        .unwrap();
+
+    assert_eq!(reset_request(s, &long).await.status, 202);
+    let link = m.token_mailed(&long, RESET_SUBJECT).await;
+    assert_eq!(reset_confirm(s, &link, NEW_PASSWORD).await.status, 204);
+    assert_eq!(login(s, &long, NEW_PASSWORD).await.status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_server_does_not_use_up_the_reset_link() {
+    let s = TestServer::start(|c| c.limits.permit_wait = Duration::from_millis(200)).await;
+    let id = account(&s, "ana@example.com", true).await;
+    let (_, link) =
+        s.db.create_email_token(id, EmailPurpose::Reset, now_ms() + 60_000, now_ms())
+            .await
+            .unwrap();
+    s.service
+        .hold_hash_permit(Duration::from_millis(1500))
+        .await;
+    let busy = reset_confirm(&s, &link, NEW_PASSWORD).await;
+    assert_eq!((busy.status, busy.error()), (503, "busy"));
+
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    let retry = reset_confirm(&s, &link, NEW_PASSWORD).await;
+    assert_eq!(retry.status, 204, "{}", retry.body);
+    assert_eq!(login(&s, "ana@example.com", NEW_PASSWORD).await.status, 200);
+}
+
+/// An account with two sessions on a server whose database refuses to delete
+/// sessions, as if the server stopped at that point. Returns a connection to
+/// it (`DROP TRIGGER stop` lifts that), the account's id and the first
+/// session's token.
+async fn unable_to_sign_out(s: &TestServer, dir: &Path) -> (rusqlite::Connection, i64, String) {
+    let token = token_of(&signup(s, "ana@example.com").await);
+    assert_eq!(login(s, "ana@example.com", PASSWORD).await.status, 200);
+    let account = s.db.account_by_email("ana@example.com").await;
+    let con = rusqlite::Connection::open(dir.join(DB_FILE)).unwrap();
+    con.execute_batch(
+        "CREATE TRIGGER stop BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'stop'); END",
+    )
+    .unwrap();
+    (con, account.unwrap().unwrap().id, token)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reset_that_cannot_sign_out_changes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let m = mailing_with(Some(dir.path()), false, false).await;
+    let s = &m.server;
+    let (con, id, _) = unable_to_sign_out(s, dir.path()).await;
+    let (_, link) =
+        s.db.create_email_token(id, EmailPurpose::Reset, now_ms() + 60_000, now_ms())
+            .await
+            .unwrap();
+
+    assert_eq!(reset_confirm(s, &link, NEW_PASSWORD).await.status, 500);
+    let after = s.db.account_by_id(id).await.unwrap().unwrap();
+    assert!(!after.email_verified);
+    assert_eq!(login(s, "ana@example.com", PASSWORD).await.status, 200);
+
+    // The link still works.
+    con.execute_batch("DROP TRIGGER stop").unwrap();
+    assert_eq!(reset_confirm(s, &link, NEW_PASSWORD).await.status, 204);
+    assert!(s.db.sessions(id).await.unwrap().is_empty());
+    assert_eq!(login(s, "ana@example.com", NEW_PASSWORD).await.status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_change_that_cannot_sign_out_changes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let m = mailing_with(Some(dir.path()), false, false).await;
+    let s = &m.server;
+    let (con, id, token) = unable_to_sign_out(s, dir.path()).await;
+    let ids: Vec<i64> =
+        s.db.sessions(id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|s| s.id)
+            .collect();
+    let body = json!({ "password": PASSWORD, "new_password": NEW_PASSWORD, "revoke": ids });
+
+    let r = post(s, "password", Some(&token), body.clone()).await;
+    assert_eq!(r.status, 500, "{}", r.body);
+    assert_eq!(login(s, "ana@example.com", PASSWORD).await.status, 200);
+
+    con.execute_batch("DROP TRIGGER stop").unwrap();
+    let r = post(s, "password", Some(&token), body).await;
+    assert_eq!(r.status, 204, "{}", r.body);
+    // The caller and the sign-in above, which wasn't listed.
+    assert_eq!(s.db.sessions(id).await.unwrap().len(), 2);
+    assert_eq!(login(s, "ana@example.com", NEW_PASSWORD).await.status, 200);
 }
 
 #[tokio::test(flavor = "multi_thread")]
