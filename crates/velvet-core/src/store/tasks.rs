@@ -419,6 +419,12 @@ impl<S: Storage> Store<S> {
         if repeat_patched && rec.parent.is_some() {
             return invalid("a subtask can't repeat");
         }
+        // Its next instance is used up, so it would be hidden (`views::superseded`).
+        if repeat_patched
+            && later_instances(&self.index, id).any(|l| l.status != TaskStatus::Deleted)
+        {
+            return invalid("this repeat has moved on. Add a new task to repeat it");
+        }
         if let Some(star) = p.starred {
             match (star, rec.starred_at) {
                 (true, None) => rec.starred_at = Some(self.now()),
@@ -2393,6 +2399,42 @@ mod tests {
         assert_eq!(open_instances(&s).len(), 2);
     }
 
+    /// It would be hidden behind the later instances.
+    #[tokio::test]
+    async fn an_old_instance_cannot_repeat_again() {
+        let mut s = mem_store(TZ).await;
+        let again = |repeat| TaskPatch {
+            title: Some("renamed".into()),
+            repeat: Some(repeat),
+            ..Default::default()
+        };
+        let rule = Some(daily(RepeatEnd::Never));
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        let third = s.complete(succ).await.unwrap().unwrap();
+        s.uncomplete(id).await.unwrap();
+        let before = map_of(&mut s, id).await;
+        let refused = s.update_task(id, again(rule.clone())).await;
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "this repeat has moved on. Add a new task to repeat it"
+        );
+        assert_eq!(map_of(&mut s, id).await, before);
+        let view = views::list_view(s.index(), &ListKey::MyTasks, s.today(), s.now()).unwrap();
+        let shown: Vec<_> = view.open.iter().map(|n| n.task.id).collect();
+        assert!(shown.contains(&id) && shown.contains(&third));
+        s.update_task(id, again(None)).await.unwrap();
+
+        // The last instance can: with no next one yet, or a deleted one.
+        s.update_task(third, again(None)).await.unwrap();
+        s.update_task(third, again(rule.clone())).await.unwrap();
+        let next = s.complete(third).await.unwrap().unwrap();
+        s.uncomplete(third).await.unwrap();
+        s.update_task(third, again(None)).await.unwrap();
+        s.update_task(third, again(rule)).await.unwrap();
+        assert_eq!(s.complete(third).await.unwrap(), Some(next));
+    }
+
     /// What merging one device's un-complete with another's complete can leave.
     #[tokio::test]
     async fn repeat_without_its_rule_or_type_can_be_completed() {
@@ -2560,6 +2602,57 @@ mod tests {
         let succ = s.complete(id).await.unwrap().unwrap();
         assert_eq!(s.index().task(succ).unwrap().when, Some(fut(6)));
         assert_eq!(map_of(&mut s, succ).await["velvet_allday"], "2099-01-06");
+    }
+
+    /// Days with no midnight, and two (Havana and the Azores, autumn).
+    #[tokio::test]
+    async fn no_day_is_left_out_when_the_clocks_change_at_midnight() {
+        let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        for (tz, change) in [
+            (chrono_tz::Africa::Cairo, date(2026, 4, 24)),
+            (chrono_tz::Asia::Beirut, date(2026, 3, 29)),
+            (chrono_tz::America::Santiago, date(2026, 9, 6)),
+            (chrono_tz::America::Havana, date(2026, 3, 8)),
+            (chrono_tz::America::Havana, date(2026, 11, 1)),
+            (chrono_tz::Atlantic::Azores, date(2026, 3, 29)),
+            (chrono_tz::Atlantic::Azores, date(2026, 10, 25)),
+        ] {
+            let on = |n: i64| change + chrono::Duration::days(n);
+            let noon = |n: i64| {
+                let noon = on(n).and_hms_opt(12, 0, 0).unwrap();
+                tz.from_local_datetime(&noon).unwrap().to_utc()
+            };
+            let mut s = mem_store(tz).await;
+            s.set_clock_offset(noon(-2) - Utc::now());
+            let mut id = s
+                .add_task(NewTask {
+                    when: Some(When::AllDay(on(-2))),
+                    ..repeating("daily")
+                })
+                .await
+                .unwrap();
+            for n in -2..3 {
+                s.set_clock_offset(noon(n) - Utc::now());
+                id = s.complete(id).await.unwrap().unwrap();
+                let next = Some(When::AllDay(on(n + 1)));
+                assert_eq!(stored_when(&s, id), next, "{tz} {change}");
+            }
+
+            s.set_clock_offset(noon(-7) - Utc::now());
+            let id = s
+                .add_task(NewTask {
+                    when: Some(When::AllDay(on(-7))),
+                    repeat: Some(RepeatRule {
+                        freq: Freq::Weekly,
+                        ..daily(RepeatEnd::Never)
+                    }),
+                    ..new("weekly")
+                })
+                .await
+                .unwrap();
+            let next = s.complete(id).await.unwrap().unwrap();
+            assert_eq!(stored_when(&s, next), Some(When::AllDay(change)), "{tz}");
+        }
     }
 
     /// Velvet's "no deadline on a repeat" rule is for its own edits: a

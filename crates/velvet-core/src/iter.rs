@@ -12,7 +12,7 @@
 //! the same, but for a bug in `without_count`; `tests/iter_parity.rs` checks that against TaskChampion itself.
 
 use crate::error::{Result, VelvetError as Error};
-use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use rrule::{Frequency, NWeekday, RRule, RRuleSet, Tz, Unvalidated, Weekday};
 use std::str::FromStr;
 
@@ -320,13 +320,67 @@ fn first_after(
     anchor: DateTime<Tz>,
     cutoff: DateTime<Tz>,
 ) -> Result<Option<DateTime<Utc>>> {
+    Ok(find_occurrence(schedule, anchor, |d| *d > cutoff)?.map(|d| d.to_utc()))
+}
+
+/// Whether the rule counts in days or more.
+fn counts_days(rule: &RRule<Unvalidated>) -> bool {
+    matches!(
+        rule.get_freq(),
+        Frequency::Daily | Frequency::Weekly | Frequency::Monthly | Frequency::Yearly
+    )
+}
+
+/// The first occurrence of `schedule` (a rule with no COUNT) that `pick`
+/// takes, with the set anchored at `anchor`.
+///
+/// rrule leaves out a day whose midnight does not exist, or exists twice: the
+/// clocks change at midnight in some zones. So the days are worked out on the
+/// wall clock, as if it were UTC. Not for a rule with times of its own
+/// (`BYHOUR`), which Velvet doesn't make: there can be several a day.
+fn find_occurrence(
+    schedule: &RRule<Unvalidated>,
+    anchor: DateTime<Tz>,
+    mut pick: impl FnMut(&DateTime<Tz>) -> bool,
+) -> Result<Option<DateTime<Tz>>> {
     let Some(set) = anchored_set(schedule, anchor)? else {
         return Ok(None);
     };
-    // Filter the iterator directly: rrule's `after()` is inclusive despite its
-    // docs, and `limit()` keeps rrule's iteration guard armed.
+    let own_times = !schedule.get_by_hour().is_empty()
+        || !schedule.get_by_minute().is_empty()
+        || !schedule.get_by_second().is_empty();
+    if own_times || !counts_days(schedule) {
+        // Filter the iterator directly: rrule's `after()` is inclusive despite its
+        // docs, and `limit()` keeps rrule's iteration guard armed.
+        let set = set.limit();
+        return Ok((&set).into_iter().find(|d| pick(d)));
+    }
+    let tz = anchor.timezone();
+    let wall = |t: DateTime<Tz>| Tz::UTC.from_utc_datetime(&t.with_timezone(&tz).naive_local());
+    let until = schedule.get_until().copied();
+    let mut rule = schedule.clone();
+    if let Some(until) = until {
+        // Only so that it ends: `UNTIL` itself is an instant, compared below.
+        rule = rule.until(wall(until) + Duration::days(1));
+    }
+    let Some(set) = anchored_set(&rule, wall(anchor))? else {
+        return Ok(None);
+    };
     let set = set.limit();
-    Ok((&set).into_iter().find(|d| *d > cutoff).map(|d| d.to_utc()))
+    Ok((&set)
+        .into_iter()
+        .filter_map(|d| instant(d.naive_utc(), tz))
+        .take_while(|d| until.is_none_or(|until| *d <= until))
+        .find(|d| pick(d)))
+}
+
+/// The instant of a wall-clock time, the earlier one of two. One that does not
+/// exist is a day after the same time the day before: 02:30 becomes 03:30, as
+/// rrule has it.
+fn instant(wall: NaiveDateTime, tz: Tz) -> Option<DateTime<Tz>> {
+    let day = Duration::days(1);
+    let at = |wall: NaiveDateTime| tz.from_local_datetime(&wall).earliest();
+    at(wall).or_else(|| Some(at(wall - day)? + day))
 }
 
 fn anchored_set(schedule: &RRule<Unvalidated>, anchor: DateTime<Tz>) -> Result<Option<RRuleSet>> {
@@ -394,19 +448,11 @@ pub fn next_anchor(
             } else {
                 period(&now_local)
             };
-            match anchored_set(&schedule, now_local)? {
-                None => None,
-                Some(set) => {
-                    let set = set.limit();
-                    (&set)
-                        .into_iter()
-                        .find(|d| match now_period {
-                            Some(np) => period(d) != Some(np),
-                            None => *d > now_local,
-                        })
-                        .map(|d| d.to_utc())
-                }
-            }
+            find_occurrence(&schedule, now_local, |d| match now_period {
+                Some(np) => period(d) != Some(np),
+                None => *d > now_local,
+            })?
+            .map(|d| d.to_utc())
         }
     };
     // Spawn only if the series has not reached its COUNT length.
@@ -429,26 +475,17 @@ pub fn each_later_day(
     mut f: impl FnMut(NaiveDate),
 ) -> Result<()> {
     let rule = parse_iter(iter)?;
-    let by_day = matches!(
-        rule.get_freq(),
-        Frequency::Daily | Frequency::Weekly | Frequency::Monthly | Frequency::Yearly
-    );
-    if !by_day || rule.get_count().is_some_and(|c| iter_count >= c) {
+    if !counts_days(&rule) || rule.get_count().is_some_and(|c| iter_count >= c) {
         return Ok(());
     }
     let anchor = anchor.with_timezone(&Tz::Tz(tz));
-    let Some(set) = anchored_set(&without_count(&rule)?, anchor)? else {
-        return Ok(());
-    };
-    let set = set.limit();
-    for day in (&set).into_iter().map(|d| d.date_naive()) {
-        if day > last {
-            break;
-        }
-        if day > anchor.date_naive() {
+    find_occurrence(&without_count(&rule)?, anchor, |d| {
+        let day = d.date_naive();
+        if day > anchor.date_naive() && day <= last {
             f(day);
         }
-    }
+        day > last
+    })?;
     Ok(())
 }
 
@@ -509,6 +546,32 @@ mod test {
             })
             .unwrap();
             assert_eq!(first, Some(next.date_naive()), "{iter}");
+        }
+    }
+
+    /// `UNTIL` is an instant: 01:30 comes twice on 1 November in New York, and
+    /// 01:15 the second time is after the first 01:30. A time that is skipped
+    /// moves by as much as the clocks do, half an hour on Lord Howe.
+    #[test]
+    fn until_and_skipped_times_at_a_clock_change() {
+        use chrono_tz::{America::New_York, Australia::Lord_Howe};
+        for (tz, iter, anchor, next) in [
+            (
+                New_York,
+                "FREQ=DAILY;UNTIL=20261101T061500Z",
+                "2026-10-31T05:30:00Z",
+                "2026-11-01T05:30:00Z",
+            ),
+            (
+                Lord_Howe,
+                "FREQ=DAILY",
+                "2026-10-02T15:45:00Z",
+                "2026-10-03T15:45:00Z",
+            ),
+        ] {
+            let at = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+            let got = next_anchor(iter, IterType::Fixed, at(anchor), at(anchor), 1, tz);
+            assert_eq!(got.unwrap(), Some(at(next)), "{tz}");
         }
     }
 

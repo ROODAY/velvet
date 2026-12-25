@@ -107,7 +107,7 @@ fn is_accent(c: char) -> bool {
 /// final sigma a sigma, "ﬁ" is "fi"), then NFD, the accents dropped, and NFC
 /// again (so "か" doesn't match inside "が"). Folding first means accents it
 /// adds ("İ" folds to "i" plus a dot) are dropped too, and the result is NFC.
-fn fold(s: &str) -> Cow<'_, str> {
+pub(crate) fn fold(s: &str) -> Cow<'_, str> {
     if s.is_ascii() {
         // Full case folding of ASCII is ASCII lowercase; NFD and NFC change nothing.
         if s.bytes().any(|b| b.is_ascii_uppercase()) {

@@ -5,6 +5,7 @@ use crate::keys::{MODIFIED, STATUS};
 use crate::model::TaskStatus;
 use crate::model::{Freq, ListKey, MoveTo, NewTask, RepeatEnd, RepeatRule, TaskId, TaskPatch};
 use crate::store::Store;
+use crate::sync::{Connection, SyncConfig};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -1085,6 +1086,77 @@ async fn a_change_made_meanwhile_isnt_lost() {
         assert_eq!(records(&mut a).await, before);
     }
     assert_eq!(a.unsynced_and_base().await.unwrap(), (unsynced, base));
+}
+
+/// A device that started from a snapshot of `cloud`, over a connection, as the
+/// engine has it; and how many versions it has to read.
+async fn from_a_snapshot(cloud: &Cloud) -> (Mem, usize) {
+    let (mut a, ..) = four_tasks(cloud).await;
+    for n in 0..5 {
+        a.set_details(id_of(&a, "edit"), &format!("{n}")).await;
+        sync(&mut a, cloud).await;
+    }
+    cloud.0.borrow_mut().snapshots = true;
+    a.set_details(id_of(&a, "edit"), "last").await;
+    sync(&mut a, cloud).await;
+    let versions = cloud.backup().versions.len();
+    let cfg = SyncConfig {
+        url: "http://127.0.0.1:1".into(),
+        client_id: Uuid::nil(),
+        secret: vec![],
+        avoid_snapshots: false,
+    };
+    let mut c = open().await;
+    let mut connection = Connection::over(&cfg, Box::new(cloud.clone()));
+    let out = c.sync_own_with(connection.start_sync(), false).await;
+    out.unwrap();
+    c.connection = Some(connection);
+    cloud.0.borrow_mut().requests = 0;
+    (c, versions)
+}
+
+/// Also when it is read one by one, in between other work.
+#[tokio::test]
+async fn an_earlier_version_is_one_request() {
+    let cloud = Cloud::new(false);
+    let (mut c, versions) = from_a_snapshot(&cloud).await;
+    let mut reads = 0;
+    while c.can_read_earlier() {
+        c.read_earlier(1).await;
+        reads += 1;
+        if reads == versions - 1 {
+            // The next sync still asks the server what it has first.
+            let mut last = c.connection.take().unwrap();
+            let before = cloud.0.borrow().requests;
+            assert_eq!(before, reads);
+            c.sync_own_with(last.start_sync(), false).await.unwrap();
+            assert_eq!(cloud.0.borrow().requests, before + 1);
+            cloud.0.borrow_mut().requests = before;
+            c.connection = Some(last);
+        }
+    }
+    assert_eq!((reads, cloud.0.borrow().requests), (versions, versions));
+    assert!(known(&mut c).await.1.is_whole());
+}
+
+/// The account was emptied before a device had read it all.
+#[tokio::test]
+async fn reading_an_emptied_account_ends() {
+    let cloud = Cloud::new(false);
+    let (mut c, _) = from_a_snapshot(&cloud).await;
+    c.read_earlier(2).await;
+    assert!(c.can_read_earlier());
+    cloud.empty();
+    cloud.0.borrow_mut().requests = 0;
+    for _ in 0..50 {
+        c.read_earlier(1).await;
+    }
+    assert!(!c.can_read_earlier());
+    assert!(cloud.0.borrow().requests < 5);
+    // The next sync puts it all back.
+    sync(&mut c, &cloud).await;
+    assert_same(&mut [&mut c], &cloud).await;
+    assert_eq!(c.index().task(id_of(&c, "edit")).unwrap().details, "last");
 }
 
 /// An idle sync asks one thing.
