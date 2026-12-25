@@ -48,6 +48,9 @@ pub(crate) struct Seen {
     pub(crate) drops_settings: AtomicBool,
     /// That sync was refused: there was more here than the settings.
     pub(crate) holds_more: AtomicBool,
+    /// Set for a sync that takes an account's data in place of all this device
+    /// has (see [`TapTxn::drop_all`]).
+    pub(crate) drops_all: AtomicBool,
     /// What the next commit combines with (see [`TapTxn::combine`]).
     pub(crate) combine: Mutex<Option<Combine>>,
     /// The client id of the account it syncs with, for the journal.
@@ -117,6 +120,7 @@ impl<S: Storage> Storage for Tap<S> {
             parent: None,
             versions: Vec::new(),
             entry: None,
+            dropped_all: false,
         }))
     }
 }
@@ -141,6 +145,8 @@ struct TapTxn<'a> {
     versions: Vec<VersionId>,
     /// For the journal, once it is committed.
     entry: Option<Entry>,
+    /// See [`TapTxn::drop_all`].
+    dropped_all: bool,
 }
 
 impl TapTxn<'_> {
@@ -190,6 +196,21 @@ impl TapTxn<'_> {
         }
         self.inner.delete_task(META_UUID).await?;
         Ok(())
+    }
+
+    /// Takes out everything, so that TaskChampion finds the replica empty. As
+    /// with [`TapTxn::drop_settings`], a sync that fails puts it back.
+    async fn drop_all(&mut self) -> TcResult<()> {
+        self.wrote = true;
+        self.dropped_all = true;
+        for uuid in self.inner.all_task_uuids().await? {
+            self.inner.delete_task(uuid).await?;
+        }
+        // Removes the operations of tasks that are gone.
+        self.inner.sync_complete().await?;
+        // Earlier versions kept one, and with it the replica isn't empty.
+        self.inner.clear_working_set().await?;
+        self.inner.set_base_version(Uuid::nil()).await
     }
 
     /// Takes the unsynced operations out, or marks them as synced.
@@ -379,6 +400,10 @@ impl StorageTxn for TapTxn<'_> {
             self.pass_on_held().await?;
             self.drop_settings().await?;
         }
+        if self.seen.drops_all.swap(false, Ordering::Relaxed) {
+            self.pass_on_held().await?;
+            self.drop_all().await?;
+        }
         // It reads every task to find out; a replica that synced isn't empty.
         if !self.inner.base_version().await?.is_nil() {
             return Ok(false);
@@ -395,6 +420,11 @@ impl StorageTxn for TapTxn<'_> {
             .take();
         if let Some(with) = combine {
             self.combine(with).await?;
+        }
+        if self.dropped_all && self.inner.base_version().await?.is_nil() {
+            return Err(taskchampion::Error::Database(
+                "the account was emptied meanwhile".into(),
+            ));
         }
         self.pass_on_held().await?;
         self.inner.commit().await?;

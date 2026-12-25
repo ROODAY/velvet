@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
-use velvet_core::engine::{Command, Engine, EngineConfig, is_choose_join};
+use velvet_core::engine::{Command, CommandOutput, Engine, EngineConfig, is_choose_join};
 use velvet_core::join::{JoinMode, is_other_tasks};
 use velvet_core::sync::{
     ServerProbe, ServerUrl, SyncConfig, check_moved_session, probe, session_url,
@@ -855,4 +855,366 @@ async fn upload_probe_answers_keep_their_kind() {
         "{r:?}"
     );
     assert_eq!(titles(&d).len(), 1);
+}
+
+// ---- going over to another account that has tasks ----
+
+/// For what a proxy does before a request.
+fn block_on(f: impl Future<Output = ()>) {
+    let mut rt = tokio::runtime::Builder::new_current_thread();
+    rt.enable_all().build().unwrap().block_on(f);
+}
+
+/// Every request of a sync.
+const ANY: &str = "/v1/client/";
+
+/// Two accounts with tasks on one server, and a device (SQLite) of the first,
+/// or that never synced, with changes that aren't sent. It reaches the second
+/// account through `proxy`.
+struct Over {
+    proxy: FaultProxy,
+    x: Account,
+    y: Account,
+    of_x: Engine,
+    of_y: Engine,
+    d: Engine,
+    dir: tempfile::TempDir,
+    last: Option<Uuid>,
+}
+
+impl Over {
+    async fn new(srv: &VelvetServer, synced: bool) -> Over {
+        let (x, y) = (Account::new(srv).await, Account::new(srv).await);
+        let (of_x, of_y) = (device().await, device().await);
+        let list = |name: &str| Command::CreateList { name: name.into() };
+        let inbox = Command::RenameList {
+            list: ListKey::MyTasks,
+            name: "Inbox".into(),
+        };
+        for cmd in [inbox, list("work")] {
+            of_y.exec(cmd).await.unwrap();
+        }
+        for t in ["theirs", "theirs too"] {
+            add(&of_y, t).await;
+            of_y.sync(y.config(false)).await.unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let d = open(&dir).await;
+        for name in ["Work", "Home"] {
+            d.exec(list(name)).await.unwrap();
+        }
+        for t in ["one", "two", "trash"] {
+            add(&d, t).await;
+        }
+        if synced {
+            d.sync(x.config(false)).await.unwrap();
+            of_x.sync(x.config(false)).await.unwrap();
+        }
+        add(&d, "offline").await;
+        delete(&d, "trash").await;
+        Over {
+            proxy: fault_proxy(&srv.url),
+            last: synced.then_some(x.client_id),
+            x,
+            y,
+            of_x,
+            of_y,
+            d,
+            dir,
+        }
+    }
+
+    fn to_y(&self) -> SyncConfig {
+        cfg(&self.y, &self.proxy.url)
+    }
+
+    async fn join(&self, mode: JoinMode) -> Result<velvet_core::sync::SyncOutcome, VelvetError> {
+        self.d.join(self.to_y(), self.last, Some(mode)).await
+    }
+
+    async fn restart(self) -> Over {
+        let Over { d, dir, .. } = self;
+        drop(d);
+        let d = open(&dir).await;
+        Over { d, dir, ..self }
+    }
+
+    /// The device is still one of X: it sends what wasn't sent, and gets what
+    /// changed there.
+    async fn goes_on_with_x(&self, why: &str) {
+        retitle(&self.of_x, "one", "one, elsewhere").await;
+        self.of_x.sync(self.x.config(false)).await.unwrap();
+        self.d.sync(self.x.config(false)).await.expect(why);
+        self.of_x.sync(self.x.config(false)).await.unwrap();
+        assert_eq!(*self.of_x.snapshot(), *self.d.snapshot(), "{why}");
+        let now = titles(&self.of_x);
+        assert!(now.contains("offline") && !now.contains("trash"), "{why}");
+        assert!(now.contains("one, elsewhere"), "{why}");
+    }
+
+    /// The device, the account's other one and a new one have the same: `want`.
+    async fn all_have(&self, want: &[&str], why: &str) {
+        let fresh = device().await;
+        fresh.join(self.to_y(), None, None).await.unwrap();
+        self.of_y.sync(self.to_y()).await.unwrap();
+        for e in [&self.d, &self.of_y] {
+            assert_eq!(*e.snapshot(), *fresh.snapshot(), "{why}");
+        }
+        let want: BTreeSet<String> = want.iter().map(|t| t.to_string()).collect();
+        assert_eq!(titles(&fresh), want, "{why}");
+        let all = fresh.snapshot();
+        assert_eq!(all.meta.my_tasks_name.as_deref(), Some("Inbox"), "{why}");
+        // From here on it is a device like any other.
+        add(&self.d, "from here on").await;
+        self.d.sync(self.to_y()).await.unwrap();
+        fresh.sync(self.to_y()).await.unwrap();
+        assert_eq!(titles(&fresh), titles(&self.d), "{why}");
+    }
+}
+
+/// Whichever request fails, or whose answer is lost: the device is as it was,
+/// also after a restart, and can go on with its old account; another try ends.
+#[tokio::test]
+async fn a_merge_stopped_at_any_request() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let each = [
+        (true, Fault::Refuse),
+        (true, Fault::LoseReply),
+        (false, Fault::LoseReply),
+    ];
+    for (synced, fault) in each {
+        for n in 0.. {
+            let why = format!("{fault:?} after {n}, synced: {synced}");
+            let mut o = Over::new(&srv, synced).await;
+            let before = o.d.snapshot();
+            o.proxy.fail_after(ANY, fault, n);
+            let r = o.join(JoinMode::Merge).await;
+            o.proxy.heal();
+            let mut want = ["one", "two", "offline", "theirs", "theirs too"];
+            if r.is_err() {
+                assert_eq!(kind(&r), "sync_unreachable", "{why}: {r:?}");
+                assert_eq!(*o.d.snapshot(), *before, "{why}");
+                if n % 2 == 1 {
+                    o = o.restart().await;
+                    assert_eq!(*o.d.snapshot(), *before, "{why}");
+                }
+                if synced {
+                    o.goes_on_with_x(&why).await;
+                    want[0] = "one, elsewhere";
+                }
+                retitle(&o.of_y, "theirs", "theirs, later").await;
+                o.of_y.sync(o.y.config(false)).await.unwrap();
+                want[3] = "theirs, later";
+                o.join(JoinMode::Merge).await.expect(&why);
+            }
+            let trash = tasks(&o.d).into_values().any(|(t, _)| t == "trash");
+            assert!(!trash, "{why}");
+            let lists = o.d.snapshot().lists.values().filter(|l| !l.deleted).count();
+            assert_eq!(lists, 2, "{why}: work, once, and Home");
+            o.all_have(&want, &why).await;
+            if r.is_ok() {
+                assert!(n > 5, "{why}");
+                break;
+            }
+        }
+    }
+}
+
+/// What the person does before the next try counts, also for what arrived.
+#[tokio::test]
+async fn changes_between_two_tries_of_a_merge() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    for synced in [true, false] {
+        let o = Over::new(&srv, synced).await;
+        o.proxy.fail("add-version", Fault::LoseReply);
+        o.join(JoinMode::Merge).await.unwrap_err();
+        o.proxy.heal();
+        let o = o.restart().await;
+        delete(&o.d, "two").await;
+        retitle(&o.d, "one", "one, later").await;
+        add(&o.d, "since").await;
+        o.of_y.sync(o.to_y()).await.unwrap();
+        retitle(&o.of_y, "offline", "offline, there").await;
+        o.of_y.sync(o.to_y()).await.unwrap();
+        o.join(JoinMode::Merge).await.unwrap();
+        let want = [
+            "one, later",
+            "offline, there",
+            "since",
+            "theirs",
+            "theirs too",
+        ];
+        o.all_have(&want, &format!("synced: {synced}")).await;
+    }
+}
+
+/// Another device of the account syncs just before this one sends.
+#[tokio::test]
+async fn another_device_writes_during_a_merge() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let o = Over::new(&srv, true).await;
+    let (of_y, y) = (o.of_y.clone(), o.y.config(false));
+    o.proxy.before("add-version", move || {
+        block_on(async {
+            retitle(&of_y, "theirs", "theirs, just now").await;
+            of_y.sync(y).await.unwrap();
+        });
+    });
+    o.join(JoinMode::Merge).await.unwrap();
+    let want = ["one", "two", "offline", "theirs, just now", "theirs too"];
+    o.all_have(&want, "just now").await;
+}
+
+/// `velvet add` in another process while this one merges, which then merges
+/// too; and both at once.
+#[tokio::test]
+async fn two_processes_merge() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let mut want = vec!["one", "two", "offline", "theirs", "theirs too"];
+    for at in ["get-child-version", "add-version"] {
+        let o = Over::new(&srv, true).await;
+        let second = open(&o.dir).await;
+        let adds = second.clone();
+        o.proxy.before(at, move || {
+            block_on(add(&adds, "from the second"));
+        });
+        o.join(JoinMode::Merge).await.unwrap();
+        assert!(titles(&o.d).contains("from the second"), "{at}");
+        let merge = Some(JoinMode::Merge);
+        second.join(o.to_y(), o.last, merge).await.unwrap();
+        assert_eq!(titles(&second), titles(&o.d), "{at}");
+        want.truncate(5);
+        want.push("from the second");
+        o.all_have(&want, at).await;
+    }
+
+    let o = Over::new(&srv, true).await;
+    let second = open(&o.dir).await;
+    add(&second, "from the second").await;
+    let merge = Some(JoinMode::Merge);
+    let (one, two) = (
+        o.join(JoinMode::Merge),
+        second.join(o.to_y(), o.last, merge),
+    );
+    let (one, two) = futures::join!(one, two);
+    // One may be refused while the other writes; it can try again.
+    assert!(one.is_ok() || two.is_ok(), "{one:?} {two:?}");
+    for e in [&o.d, &second] {
+        e.join(o.to_y(), o.last, merge).await.unwrap();
+    }
+    o.all_have(&want, "at once").await;
+}
+
+/// After a merge that stopped, the person takes another answer or account.
+#[tokio::test]
+async fn another_answer_after_an_unfinished_merge() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let stopped = || async {
+        let o = Over::new(&srv, true).await;
+        o.proxy.fail("add-version", Fault::LoseReply);
+        o.join(JoinMode::Merge).await.unwrap_err();
+        o.proxy.heal();
+        o.restart().await
+    };
+    // All of it arrived, so there is nothing to ask; or it is taken as it is.
+    for mode in [None, Some(JoinMode::KeepRemote)] {
+        let o = stopped().await;
+        // Its list "Work" isn't there: the account has "work".
+        let list = ListKey::Named("Work".into());
+        o.d.exec(Command::DeleteList { list }).await.unwrap();
+        o.d.join(o.to_y(), o.last, mode).await.unwrap();
+        let want = ["one", "two", "offline", "theirs", "theirs too"];
+        o.all_have(&want, &format!("{mode:?}")).await;
+    }
+    let mut o = stopped().await;
+    let third = Over::new(&srv, true).await;
+    let to = || third.y.config(false);
+    let e = o.d.join(to(), o.last, None).await.unwrap_err();
+    assert!(is_choose_join(&e), "{e:?}");
+    let merge = Some(JoinMode::Merge);
+    o.d.join(to(), o.last, merge).await.unwrap();
+    o.last = Some(third.y.client_id);
+    third.of_y.sync(to()).await.unwrap();
+    assert_eq!(titles(&third.of_y), titles(&o.d));
+    assert_eq!(titles(&o.d).len(), 5);
+}
+
+/// "Use the server's tasks", stopped at any request: the device keeps all it had
+/// until it has the account's tasks, and nothing of it is ever sent there.
+#[tokio::test]
+async fn taking_an_account_stopped_at_any_request() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let each = [
+        (true, Fault::Refuse),
+        (true, Fault::LoseReply),
+        (false, Fault::LoseReply),
+    ];
+    for (synced, fault) in each {
+        for n in 0.. {
+            let why = format!("{fault:?} after {n}, synced: {synced}");
+            let mut o = Over::new(&srv, synced).await;
+            let there = tasks(&o.of_y);
+            let before = o.d.snapshot();
+            o.proxy.fail_after(ANY, fault, n);
+            let r = o.join(JoinMode::KeepRemote).await;
+            o.proxy.heal();
+            if r.is_err() {
+                assert_eq!(kind(&r), "sync_unreachable", "{why}: {r:?}");
+                assert_eq!(*o.d.snapshot(), *before, "{why}");
+                o = o.restart().await;
+                assert_eq!(*o.d.snapshot(), *before, "{why}");
+                if synced {
+                    o.goes_on_with_x(&why).await;
+                }
+                o.join(JoinMode::KeepRemote).await.expect(&why);
+            }
+            let undone = o.d.exec(Command::Undo).await.unwrap();
+            assert_eq!(undone, CommandOutput::Undone(false), "{why}");
+            assert_eq!(tasks(&o.d), there, "{why}");
+            o = o.restart().await;
+            o.all_have(&["theirs", "theirs too"], &why).await;
+            assert_eq!(tasks(&o.of_y), there, "{why}");
+            if r.is_ok() {
+                assert!(n > 2, "{why}");
+                break;
+            }
+        }
+    }
+}
+
+/// The sync's own error comes back: callers tell offline from signed out.
+#[tokio::test]
+async fn going_over_fails_with_the_syncs_own_error() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let o = Over::new(&srv, true).await;
+    let before = o.d.snapshot();
+    for mode in [JoinMode::Merge, JoinMode::KeepRemote] {
+        let gone = Account {
+            session: velvet_core::sync::Session::new("a".repeat(43)).unwrap(),
+            ..o.y.clone()
+        };
+        for (to, want) in [
+            (cfg(&o.y, "http://127.0.0.1:1"), "sync_unreachable"),
+            (gone.config(false), "signed_out"),
+        ] {
+            let r = o.d.join(to, o.last, Some(mode)).await;
+            assert_eq!(kind(&r), want, "{mode:?}: {r:?}");
+        }
+        assert_eq!(*o.d.snapshot(), *before);
+    }
+    o.goes_on_with_x("after errors").await;
 }

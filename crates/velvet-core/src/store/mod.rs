@@ -4,6 +4,8 @@
 pub(crate) mod journal;
 mod lists;
 #[cfg(test)]
+mod other_account_tests;
+#[cfg(test)]
 mod restore_tests;
 mod tags;
 pub(crate) mod tap;
@@ -61,6 +63,10 @@ enum How {
     Own,
     /// [`Store::sync_in_place_of_settings`]
     InPlace,
+    /// [`Store::take_account`]
+    Take,
+    /// [`Store::merge_into`]
+    Merge,
     /// [`Store::upload`]
     Upload,
 }
@@ -246,13 +252,17 @@ impl<S: Storage> Store<S> {
     /// What `cfg`'s account holds on its server. The connection is left for
     /// the sync that follows, so that the key is derived once.
     pub(crate) async fn probe_remote(&mut self, cfg: &SyncConfig) -> Result<RemoteSummary> {
-        let mut connection = match self.connection.take() {
-            Some(c) if c.is_for(cfg) => c,
-            _ => Connection::open(cfg).await?,
-        };
+        let mut connection = self.connection_for(cfg).await?;
         let remote = probe_remote_on(connection.start_sync()).await?;
         self.connection = Some(connection);
         Ok(remote)
+    }
+
+    async fn connection_for(&mut self, cfg: &SyncConfig) -> Result<Connection> {
+        match self.connection.take() {
+            Some(c) if c.is_for(cfg) => Ok(c),
+            _ => Connection::open(cfg).await,
+        }
     }
 
     /// Lets go of a connection [`Store::probe_remote`] left, where none is
@@ -265,14 +275,6 @@ impl<S: Storage> Store<S> {
         if !self.keep_connection {
             self.connection = None;
         }
-    }
-
-    pub(crate) fn take_connection(&mut self) -> Option<Connection> {
-        self.connection.take()
-    }
-
-    pub(crate) fn hand_connection(&mut self, connection: Option<Connection>) {
-        self.connection = connection;
     }
 
     /// Whether the settings are the only record here.
@@ -304,10 +306,7 @@ impl<S: Storage> Store<S> {
 
     async fn sync_as(&mut self, cfg: &SyncConfig, how: How) -> Result<SyncOutcome> {
         self.ensure_writable()?;
-        let mut connection = match self.connection.take() {
-            Some(c) if c.is_for(cfg) => c,
-            _ => Connection::open(cfg).await?,
-        };
+        let mut connection = self.connection_for(cfg).await?;
         self.syncs_with(Some(cfg.client_id));
         let server = connection.start_sync();
         let out = self.sync_how(server, cfg.avoid_snapshots, how).await;
@@ -331,6 +330,11 @@ impl<S: Storage> Store<S> {
         avoid_snapshots: bool,
         how: How,
     ) -> Result<SyncOutcome> {
+        match how {
+            How::Take => return self.take_through(server, avoid_snapshots).await,
+            How::Merge => return self.merge_through(server, avoid_snapshots).await,
+            _ => {}
+        }
         let first = how != How::InPlace && {
             let (unsynced, base) = self.unsynced_and_base().await?;
             base.is_nil() && !unsynced.is_empty()
@@ -431,10 +435,7 @@ impl<S: Storage> Store<S> {
         if id.is_none() {
             return Ok(false);
         }
-        let mut connection = match self.connection.take() {
-            Some(c) if c.is_for(cfg) => c,
-            _ => Connection::open(cfg).await?,
-        };
+        let mut connection = self.connection_for(cfg).await?;
         let begun = restore::begun_by(connection.start_reading().as_mut(), id).await?;
         self.connection = Some(connection);
         Ok(begun == Begun::Here)
@@ -458,6 +459,162 @@ impl<S: Storage> Store<S> {
         // What was undoable here is gone.
         self.history = undo::History::new();
         Ok(Some(out))
+    }
+
+    /// Takes the account's data in place of all this device has, in the sync's
+    /// own transaction: a sync that fails changes nothing. Nothing of this
+    /// device is sent.
+    pub(crate) async fn take_account(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
+        self.sync_as(cfg, How::Take).await
+    }
+
+    async fn take_through(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        avoid_snapshots: bool,
+    ) -> Result<SyncOutcome> {
+        self.ensure_writable()?;
+        let before = self.index.clone();
+        let old = self.set_journal_aside();
+        self.seen.drops_all.store(true, Ordering::Relaxed);
+        let out = self.sync_through(server, avoid_snapshots, How::InPlace);
+        let out = out.await;
+        self.seen.drops_all.store(false, Ordering::Relaxed);
+        self.end_journal(old, out.is_ok()).await;
+        let out = out?;
+        self.history = undo::History::new();
+        // An account that Taskwarrior made has no settings.
+        self.ensure_schema().await?;
+        self.refresh().await?;
+        Ok(SyncOutcome {
+            changed: self.index != before,
+            ..out
+        })
+    }
+
+    /// Merges what this device has ([`crate::join::to_merge`]) into `cfg`'s
+    /// account, which has tasks of its own, and goes over to that account.
+    pub(crate) async fn merge_into(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
+        self.sync_as(cfg, How::Merge).await
+    }
+
+    /// As with an upload, a copy sends what the account lacks. Only when it
+    /// lacks nothing does this replica take what the account has, in one commit:
+    /// until then it stays with its old account, with its unsent changes, as if
+    /// nothing had been tried. What arrived is in the account, so another try
+    /// sends only the rest.
+    async fn merge_through(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        avoid_snapshots: bool,
+    ) -> Result<SyncOutcome> {
+        self.ensure_writable()?;
+        let before = self.index.clone();
+        let to = self.account().unwrap_or_default();
+        let mut id = self.upload_to(to).await?;
+        let mut sent_any = false;
+        let mut history = restore::History::default();
+        // Each time is either to send or to go over.
+        for _ in 0..2 * COMBINE_AT_MOST {
+            restore::fetch_new(server.as_mut(), &mut history).await?;
+            let device = self.device().await?;
+            let (base, unsynced) = (device.base, device.unsynced.clone());
+            let here = device.records.clone();
+            let mut copy = Store::copy_of(&history, self.tz).await?;
+            let account = copy.export_all().await?.into_iter().collect();
+            let arrived = id.map(|id| history.created_since(id)).unwrap_or_default();
+            let mine = crate::join::to_merge(device, &account, &arrived);
+            let give = restore::missing(&mine, &history)?;
+            if give.is_empty() {
+                let with = tap::Combine {
+                    base,
+                    unsynced,
+                    entry: history.entry(self.account()),
+                    give,
+                };
+                if !self.go_over(here, account, with).await? {
+                    continue;
+                }
+                return Ok(SyncOutcome {
+                    changed: self.index != before,
+                    sent: sent_any,
+                    put_back: 0,
+                    left_out: 0,
+                });
+            }
+            let signed = match id {
+                Some(id) => id,
+                None => *id.insert(self.note_upload(to).await?),
+            };
+            copy.commit_as_is(restore::signed(signed, give)).await?;
+            let strict = crate::sync::Strict::new(server);
+            let sent = copy.sync_once(&mut strict.server(), avoid_snapshots).await;
+            let moved = strict.give_back(server);
+            if !moved {
+                sent?;
+                sent_any = true;
+            }
+        }
+        Err(changed_at_every_try())
+    }
+
+    /// Makes this replica, which has `here`, one of the account that has
+    /// `account`. `false`, with nothing changed, when another process changed it
+    /// meanwhile.
+    async fn go_over(
+        &mut self,
+        here: HashMap<Uuid, restore::TaskMap>,
+        account: HashMap<Uuid, restore::TaskMap>,
+        with: tap::Combine,
+    ) -> Result<bool> {
+        let mut take = self.begin();
+        let changed = |uuid: &Uuid| here.get(uuid) != account.get(uuid);
+        for (uuid, old_task) in here.iter().filter(|(uuid, _)| changed(uuid)) {
+            take.push(Operation::Delete {
+                uuid: *uuid,
+                old_task: old_task.clone(),
+            });
+        }
+        let now = chrono::Utc::now();
+        for (uuid, map) in account.iter().filter(|(uuid, _)| changed(uuid)) {
+            let uuid = *uuid;
+            take.push(Operation::Create { uuid });
+            take.extend(map.iter().map(|(property, value)| Operation::Update {
+                uuid,
+                property: property.clone(),
+                old_value: None,
+                value: Some(value.clone()),
+                timestamp: now,
+            }));
+        }
+        let old = self.set_journal_aside();
+        let done = self.commit_combined(take, with).await;
+        self.end_journal(old, matches!(done, Ok(true))).await;
+        if done? {
+            self.look_for_gap().await?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Before a step after which this replica is another account's: what is
+    /// noted until then isn't about that one.
+    fn set_journal_aside(&mut self) -> (journal::Slot, Vec<journal::Entry>) {
+        self.noted_to = None;
+        self.gap = None;
+        let new = std::mem::take(&mut *self.journal_new());
+        (std::mem::take(&mut self.journal), new)
+    }
+
+    /// Puts it back, or clears it if that step is `done`.
+    async fn end_journal(&mut self, old: (journal::Slot, Vec<journal::Entry>), done: bool) {
+        self.journal = old.0;
+        match done {
+            // If it stays, what it says doesn't lead to this replica's version.
+            true => _ = self.journal.clear().await,
+            false => _ = self.journal_new().splice(0..0, old.1),
+        }
+        self.save_journal().await;
     }
 
     #[cfg(test)]
@@ -589,7 +746,8 @@ impl<S: Storage> Store<S> {
         self.ensure_writable()?;
         let own = matches!(how, How::Own | How::Upload);
         let mut lost = how == How::Upload;
-        if !lost && !self.has_much_to_send().await? {
+        // In place of what is here nothing is sent.
+        if !lost && (how == How::InPlace || !self.has_much_to_send().await?) {
             match self.sync_once(server, avoid_snapshots).await {
                 Err(VelvetError::HistoryMismatch(_) | VelvetError::UnknownAccount(_)) if own => {
                     lost = true;
@@ -624,9 +782,7 @@ impl<S: Storage> Store<S> {
                 left_out,
             });
         }
-        Err(VelvetError::SyncUnreachable(
-            "the server changed during every try".into(),
-        ))
+        Err(changed_at_every_try())
     }
 
     /// Whether TaskChampion would send the unsynced operations in more than
@@ -651,21 +807,30 @@ impl<S: Storage> Store<S> {
         };
         let mut take = self.begin();
         take.extend(plan.take);
-        let expected = device.unsynced.clone();
-        let account = self.account();
         let with = tap::Combine {
             base,
             unsynced: device.unsynced,
-            entry: history.entry(account),
+            entry: history.entry(self.account()),
             give: plan.give,
         };
+        if !self.commit_combined(take, with).await? {
+            return Ok(Combined::Changed);
+        }
+        let unknown = !base.is_nil() && !history.has(base);
+        Ok(Combined::Done(plan.put_back, plan.left_out, unknown))
+    }
+
+    /// Commits `take` `with` what goes with it. `false`, with nothing changed,
+    /// when another process changed this replica meanwhile.
+    async fn commit_combined(&mut self, take: Operations, with: tap::Combine) -> Result<bool> {
+        let (base, expected) = (with.base, with.unsynced.clone());
         *self.seen.combine.lock().unwrap_or_else(|e| e.into_inner()) = Some(with);
         let done = self.replica.commit_operations(take).await;
         *self.seen.combine.lock().unwrap_or_else(|e| e.into_inner()) = None;
         if let Err(e) = done {
             let (now, on) = self.unsynced_and_base().await?;
             if on != base || now != expected {
-                return Ok(Combined::Changed);
+                return Ok(false);
             }
             return Err(e.into());
         }
@@ -673,11 +838,10 @@ impl<S: Storage> Store<S> {
         // What was undoable was worked out from other values.
         self.history = undo::History::new();
         self.refresh().await?;
-        let unknown = !base.is_nil() && !history.has(base);
-        Ok(Combined::Done(plan.put_back, plan.left_out, unknown))
+        Ok(true)
     }
 
-    /// Where they are noted.
+    /// Where the syncs are noted.
     pub(crate) fn journal(&self) -> journal::Slot {
         self.journal.clone()
     }
@@ -746,13 +910,8 @@ impl<S: Storage> Store<S> {
         })
     }
 
-    /// Notes the syncs of this replica at `slot` from now on. With `fresh` the
-    /// replica started over, and what is noted there isn't about it.
-    pub(crate) async fn keep_journal(&mut self, slot: journal::Slot, fresh: bool) {
-        if fresh && slot.clear().await.is_err() {
-            // What it says is about the previous replica.
-            return;
-        }
+    /// Notes the syncs of this replica at `slot` from now on.
+    pub(crate) async fn keep_journal(&mut self, slot: journal::Slot) {
         self.journal = slot;
         self.noted_to = None;
         self.save_journal().await;
@@ -1115,6 +1274,10 @@ fn blank_old_deleted(
     ops
 }
 
+fn changed_at_every_try() -> VelvetError {
+    VelvetError::SyncUnreachable("the server changed during every try".into())
+}
+
 /// Whether `records` hold at least one task or list that is not deleted.
 /// Completed tasks count; the meta record never does. The time zone passed to
 /// `parse_record` is irrelevant here: it affects only date fields, never
@@ -1161,6 +1324,7 @@ impl<S: Storage> Store<S> {
     /// Commits each record as new, unsynced operations (a Create unless the
     /// record exists here already, then one Update per property), with no
     /// undo point.
+    #[cfg(any(test, all(feature = "test-support", feature = "native")))]
     pub(crate) async fn import_as_new(
         &mut self,
         recs: Vec<(Uuid, HashMap<String, String>)>,
@@ -1194,9 +1358,9 @@ impl<S: Storage> Store<S> {
         self.tz
     }
 
-    /// Whether the replica holds operations not yet synced.
-    pub(crate) async fn has_unsynced_ops(&mut self) -> Result<bool> {
-        Ok(self.replica.num_local_operations().await? > 0)
+    /// Whether this replica synced before.
+    pub(crate) async fn has_synced(&mut self) -> Result<bool> {
+        Ok(!self.unsynced_and_base().await?.1.is_nil())
     }
 
     /// Every operation not yet synced, undo points included, in order.
@@ -1946,7 +2110,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_given_modified_is_kept() {
-        // A re-import (`upload_to_server`) carries each record's own stamp.
+        // An import carries each record's own stamp.
         let mut s = mem_store(TZ).await;
         let u = Uuid::from_u128(7);
         let props = std::collections::HashMap::from([
