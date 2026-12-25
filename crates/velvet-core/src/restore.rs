@@ -575,7 +575,8 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                     before: None,
                     past: Vec::new(),
                 };
-                // (property, here, there, whether this device's stays, times)
+                // (property, here, there, whether this device's stays, both times,
+                // whether the time here is exact)
                 let mut rows = Vec::new();
                 for k in keys {
                     let mine = map.get(k);
@@ -604,7 +605,7 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                                     || journal.changed_after(uuid, k, ids[n])
                             }),
                         });
-                    rows.push((k, mine, theirs, stays, at.at, cell.when.at));
+                    rows.push((k, mine, theirs, stays, at.at, cell.when.at, at.exact));
                 }
                 // What Velvet blanked long after it was deleted mustn't blank
                 // the record if that wasn't deleted after all.
@@ -634,8 +635,13 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                         plan.give.push(update(uuid, k, None, None, at));
                     }
                 }
-                for (k, mine, theirs, stays, at, their_at) in rows {
+                for (k, mine, theirs, stays, at, their_at, exact) in rows {
                     if mine == theirs {
+                        // The same change, made again later: a third device
+                        // may come back with one made in between.
+                        if exact && at > their_at && k != MODIFIED {
+                            plan.give.push(update(uuid, k, theirs, mine, at));
+                        }
                         continue;
                     }
                     if stays {

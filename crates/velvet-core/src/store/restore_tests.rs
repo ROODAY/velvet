@@ -4,7 +4,7 @@
 use crate::model::{ListKey, MoveTo, NewTask, TaskId, TaskPatch, TaskStatus};
 use crate::store::Store;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use taskchampion::server::{
     AddVersionResult, GetVersionResult, HistorySegment, Server, Snapshot, SnapshotUrgency,
@@ -420,6 +420,39 @@ async fn an_older_change_sent_after_the_restore_isnt_undone() {
     assert_eq!((&*t.title, &*t.details), ("from b, offline", "later"));
 }
 
+/// The backup has a deletion that was undone since, and then made again: the
+/// second one counts, whoever comes first.
+#[tokio::test]
+async fn the_same_change_made_again_later_counts() {
+    for b_first in [false, true] {
+        let cloud = Cloud::new(false);
+        let (mut a, mut b, _, mut backup) = four_tasks(&cloud).await;
+        let id = id_of(&a, "edit");
+        for (seconds, name) in [(100, "x"), (200, "y"), (300, "x")] {
+            at(&mut a, seconds);
+            a.update_task(id, title(name)).await.unwrap();
+            sync(&mut a, &cloud).await;
+            match seconds {
+                100 => backup = cloud.backup(),
+                200 => {
+                    sync(&mut b, &cloud).await;
+                }
+                _ => {}
+            }
+        }
+        cloud.restore(backup);
+        for s in if b_first {
+            [&mut b, &mut a]
+        } else {
+            [&mut a, &mut b]
+        } {
+            sync(s, &cloud).await;
+        }
+        assert_same(&mut [&mut a, &mut b], &cloud).await;
+        assert_eq!(b.index().task(id).unwrap().title, "x");
+    }
+}
+
 /// A property that the server never had, and that was cleared after another
 /// device got it, isn't brought back by that device.
 #[tokio::test]
@@ -789,11 +822,63 @@ fn fields(s: &Mem, id: TaskId) -> [(&'static str, String); 3] {
     ]
 }
 
-/// Returns how many deleted tasks came back.
+/// The fields whose change on this device its next sync drops, with its time:
+/// TaskChampion does so when another device's change to the same value arrives
+/// by an ordinary sync.
+async fn note_drops(s: &mut Mem, cloud: &Cloud, drops: &mut HashSet<(TaskId, &'static str)>) {
+    let (unsynced, base) = s.unsynced_and_base().await.unwrap();
+    let held = cloud.backup().versions;
+    let new = match held.iter().position(|(id, _, _)| *id == base) {
+        Some(at) => &held[at + 1..],
+        None if base.is_nil() => &held[..],
+        None => return,
+    };
+    let mut arrive = HashSet::new();
+    for (_, _, segment) in new {
+        let v: serde_json::Value = serde_json::from_slice(segment).unwrap();
+        for op in v["operations"].as_array().unwrap() {
+            let u = &op["Update"];
+            arrive.insert((
+                u["uuid"].to_string(),
+                u["property"].to_string(),
+                u["value"].to_string(),
+            ));
+        }
+    }
+    for op in unsynced {
+        let Operation::Update {
+            uuid,
+            property,
+            value,
+            ..
+        } = op
+        else {
+            continue;
+        };
+        let json = |v: serde_json::Value| v.to_string();
+        let key = (
+            json(serde_json::json!(uuid)),
+            json(serde_json::json!(property)),
+            json(serde_json::json!(value)),
+        );
+        let field = match &*property {
+            "description" => "title",
+            "status" => "status",
+            "project" => "list",
+            _ => continue,
+        };
+        if arrive.contains(&key) {
+            drops.insert((TaskId(uuid), field));
+        }
+    }
+}
+
+/// Returns how many deleted tasks came back, with snapshots.
 async fn one_run(seed: u64, snapshots: bool) -> usize {
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let cloud = Cloud::new(snapshots);
     let mut ledger = Ledger::default();
+    let mut drops = HashSet::new();
     let mut devices = vec![open().await, open().await, open().await];
     let work = devices[0].create_list("Work").await.unwrap();
     sync(&mut devices[0], &cloud).await;
@@ -859,10 +944,12 @@ async fn one_run(seed: u64, snapshots: bool) -> usize {
                 ledger.note(s, id, Some(before));
             }
             10..13 => {
+                note_drops(s, &cloud, &mut drops).await;
                 sync(s, &cloud).await;
             }
             13 => {
                 // Stopped, before the server got it or before the answer.
+                note_drops(s, &cloud, &mut drops).await;
                 cloud.dies_after(Some(0));
                 cloud.0.borrow_mut().loses_answer = dice.roll(2) == 0;
                 let _ = s.sync_own_with(&mut cloud.server(), false).await;
@@ -889,6 +976,7 @@ async fn one_run(seed: u64, snapshots: bool) -> usize {
         let mut order: Vec<usize> = (0..devices.len()).collect();
         while !order.is_empty() {
             let n = order.swap_remove(dice.roll(order.len()));
+            note_drops(&mut devices[n], &cloud, &mut drops).await;
             sync(&mut devices[n], &cloud).await;
         }
     }
@@ -906,14 +994,12 @@ async fn one_run(seed: u64, snapshots: bool) -> usize {
         let got = fields(&fresh, *id);
         let got = &got.iter().find(|(f, _)| f == field).unwrap().1;
         let last = values.last().unwrap();
-        // TaskChampion drops the later of two equal changes, and its time.
-        let once = values.iter().filter(|v| *v == last).count() == 1;
-        if once && !snapshots {
+        if !snapshots && !drops.contains(&(*id, *field)) {
             assert_eq!(got, last, "seed {seed}: {field} of {values:?}");
         } else {
             assert!(values.contains(got), "seed {seed}: {field} of {values:?}");
         }
-        back += usize::from(*field == "status" && last == "Deleted" && got != last);
+        back += usize::from(snapshots && *field == "status" && last == "Deleted" && got != last);
     }
     back
 }
@@ -929,7 +1015,7 @@ async fn nothing_is_lost_at_random() {
     let seeds = seeds.unwrap_or(300);
     let mut back = 0;
     for seed in 1..=seeds {
-        assert_eq!(one_run(seed, false).await, 0, "seed {seed}");
+        one_run(seed, false).await;
         back += one_run(seed, true).await;
     }
     // A device that started from a snapshot doesn't know when each property

@@ -661,7 +661,7 @@ fn login_unreachable_leaves_setting() {
 }
 
 #[test]
-fn login_no_data_needs_upload() {
+fn login_to_an_empty_server_of_the_account_puts_the_tasks_there() {
     let Some(s1) = spawn_velvet_server() else {
         return;
     };
@@ -672,17 +672,12 @@ fn login_no_data_needs_upload() {
     let (s2, moved) = moved_to(&acct, &s1);
     login_ok(a, &s1.url, &acct.email, &[&acct.key.to_words()], &[]);
     velvet(a, &["sync"]);
-    let out = login(a, &s2.url, &moved.email, &[], &[]);
-    assert_eq!(out.code, 1, "{}", out.all());
+    let out = login_ok(a, &s2.url, &moved.email, &[], &[]);
     assert!(
-        out.stderr
-            .contains("This server has no tasks for your account.")
-            && out.stderr.contains("--upload"),
+        out.all().contains("The server was missing"),
         "{}",
         out.all()
     );
-    assert_eq!(saved_server(a), s1.url);
-    login_ok(a, &s2.url, &moved.email, &[], &["--upload"]);
     assert_eq!(saved_server(a), s2.url);
     // A plain sync now works against the new server.
     let out = velvet(a, &["sync"]);
@@ -690,7 +685,7 @@ fn login_no_data_needs_upload() {
 }
 
 #[test]
-fn upload_then_other_device_keep_server() {
+fn upload_then_other_device_signs_in_there() {
     let Some(s1) = spawn_velvet_server() else {
         return;
     };
@@ -707,22 +702,14 @@ fn upload_then_other_device_keep_server() {
     login_ok(a, &s2.url, &moved.email, &[], &["--upload"]);
     velvet(a, &["add", "later on a"]);
     velvet(a, &["sync"]);
-    // B signs in there: the histories differ.
-    let out = login(b, &s2.url, &moved.email, &[], &[]);
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert!(
-        out.stderr
-            .contains("This server's tasks don't match this device's.")
-            && out.stderr.contains("--rejoin")
-            && out.stderr.contains("--keep-server"),
-        "{}",
-        out.all()
-    );
-    assert_eq!(saved_server(b), s1.url);
-    login_ok(b, &s2.url, &moved.email, &[], &["--keep-server"]);
+    // B signs in there: the histories differ, and nothing is asked.
+    velvet(b, &["add", "only on b"]);
+    login_ok(b, &s2.url, &moved.email, &[], &[]);
     let shown = velvet(b, &["show"]);
     assert!(
-        shown.contains("from a") && shown.contains("later on a"),
+        ["from a", "later on a", "only on b"]
+            .iter()
+            .all(|t| shown.contains(t)),
         "{shown}"
     );
     assert_eq!(saved_server(b), s2.url);
