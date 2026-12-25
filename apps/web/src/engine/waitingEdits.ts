@@ -47,12 +47,12 @@ export function createWaitingEdits(d: EditDeps) {
   };
 
   return {
-    async run(command: Command): Promise<unknown> {
+    async run(command: Command, taskId?: string): Promise<unknown> {
       const turn = order.then(async () => {
-        const edit: WaitingEdit = { command };
+        const edit: WaitingEdit = { command, ...(taskId !== undefined && { taskId }) };
         const keep = stored(command) && (d.busy() || waiting.length > 0);
         if (keep) {
-          if (typeof command === "object" && "AddTask" in command) edit.taskId = d.newId();
+          if (typeof command === "object" && "AddTask" in command) edit.taskId ??= d.newId();
           waiting.push(edit);
           await save();
         }
