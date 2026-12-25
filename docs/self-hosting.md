@@ -248,10 +248,8 @@ docker compose up -d
   [Releases](https://github.com/porplehq/velvet/releases), and take a backup first.
   Use the same version for both. From 0.13 or older, both images have
   [new names](#upgrading-from-013). From 0.7, read
-  [Upgrading from 0.7](#upgrading-from-07) first; from 0.6, read
-  [Upgrading from 0.6](#upgrading-from-06) too, from 0.5,
-  [Upgrading from 0.5](#upgrading-from-05), and from 0.4,
-  [Upgrading from 0.4](#upgrading-from-04) as well.
+  [Upgrading from 0.7](#upgrading-from-07) first; from an older
+  release, read [Upgrading from before 0.7](#upgrading-from-before-07) too.
 - **Caddy:** newer `caddy:2.x` releases are usually drop-in; check
   [Caddy's release notes](https://github.com/caddyserver/caddy/releases).
 
@@ -278,26 +276,13 @@ in the app, so sync every device, back up the server and export your tasks
 **before** you update anything. Don't only change the image tags: follow
 [the upgrade guide](upgrading-from-prio.md) from the top.
 
-## Upgrading from 0.6
+## Upgrading from before 0.7
 
-0.7.0 moves the account database to schema version 5 on its first start (a
-server key for push messages, and the keys each device's push registration
-needs). That is one-way: 0.6.0 can't open it afterwards ("the database has
-schema version 5; this build knows up to 4").
-
-1. **Stop the server and back up the `sync-data` volume** (see
-   [Backups](#backups)). This is the way back: to roll back, restore the backup
-   and run 0.6.0 again. Changes made after the upgrade are lost then.
-2. **Change both image tags** in `docker-compose.yml` to `0.7.0`, then
-   `docker compose pull` and `docker compose up -d`.
-3. **Check:** `docker compose logs server` shows `velvet-server listening` and no
-   error, `docker compose exec server velvet-server admin list` shows your
-   accounts, and your devices sync.
-
-Nothing else changes unless you want [instant sync](#instant-sync): without a
-push server, devices sync as before. Push registrations a 0.6 device made
-before (there should be none) are dropped by the upgrade. 0.7.0 also shows the
-app's version and build in Settings → About.
+Update to 0.14.0 first and start it once: it brings the account database up to
+date. Later versions refuse an older one ("this database is from a release
+before 0.7.0; start 0.14.0 once, then this version") and change nothing. The
+steps for each older release are in
+[0.14.0's guide](https://github.com/porplehq/velvet/blob/v0.14.0/docs/self-hosting.md#upgrades).
 
 ## Instant sync
 
@@ -391,64 +376,6 @@ nothing is lost: the web falls back to its one-minute sync.
 **Signing out.** After a revoke or a sign-out, the notice reaches a device up
 to about 5 seconds later: the server sends at most one message per device
 every 5 seconds.
-
-## Upgrading from 0.5
-
-0.6.0 moves the account database to schema version 4 (each account gets a
-stable id) on its first start. That is one-way: 0.5.0 can't open it afterwards
-("the database has schema version 4; this build knows up to 3").
-
-1. **Stop the server and back up the `sync-data` volume** (see
-   [Backups](#backups)). This is the way back: to roll back, restore the backup
-   and run 0.5.0 again. Changes made after the upgrade are lost then.
-2. **Change both image tags** in `docker-compose.yml` to `0.6.0`, then
-   `docker compose pull` and `docker compose up -d`.
-3. **Check:** `docker compose logs server` shows `velvet-server listening` and no
-   error, `docker compose exec server velvet-server admin list` shows your
-   accounts, and your devices sync. 0.6.0 only adds fields to its replies (an
-   account's `uid`), so a 0.5 client reads them fine; that hasn't been
-   exercised against real 0.5 devices, so update your devices along with the
-   server.
-
-0.6.0 also adds two memory limits, `HASH_CONCURRENCY` and
-`SYNC_WRITE_BUDGET_MIB` (see [Run your server](#run-your-server)). Past them a
-request waits up to 5 seconds, then gets `503` with `Retry-After: 5`. Periodic
-sync tries again on its own; an account action (signing in, changing a
-password) shows a "busy" message and you try again.
-
-## Upgrading from 0.4
-
-0.5.0 drops what 0.4 kept for the move from 0.3. Before you upgrade:
-
-- **Every account must be on the current key format.** An account migrated
-  from 0.3 whose key was never replaced is still on the old one, and 0.5.0
-  refuses to start ("the database has accounts on key format 1; upgrade
-  through prio-server 0.4.x and run `prio key rotate` on each, then start
-  0.5"). It changes nothing then: stay on 0.4, [replace the
-  key](#replace-the-encryption-key) of each such account, then upgrade. An
-  account created on 0.4 is already on the current format.
-- **Allow Taskwarrior is gone,** and so is the route it opened. A Taskwarrior
-  set up that way stops syncing after the upgrade: `task sync` fails (the
-  server answers `401`). Set it up again as a device (see
-  [Taskwarrior](#taskwarrior)).
-- **0.3 keys and setup links are no longer read.** Upgrading from 0.3 goes
-  through 0.4.x first, as in
-  [the v0.4.0 guide](https://github.com/porplehq/velvet/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
-
-Then:
-
-1. **Back up the `sync-data` volume** (see [Backups](#backups)). This is the
-   way back: 0.5.0 moves the account database to a new version on its first
-   start, and 0.4.0 then refuses to open it ("the database has schema version
-   3; this build knows up to 2"). To roll back, restore the backup and run 0.4.0
-   again. Changes made after the upgrade are lost then.
-2. **Change both image tags** in `docker-compose.yml` to `0.5.0`, then
-   `docker compose pull` and `docker compose up -d`.
-3. **Check:** `docker compose logs server` shows `velvet-server listening` and no
-   error, `docker compose exec server velvet-server admin list` shows your
-   accounts, and your devices sync. Devices that still run 0.4 keep syncing;
-   update them when you like.
-4. **Set Taskwarrior up again** if you had it on (see [Taskwarrior](#taskwarrior)).
 
 ## Taskwarrior
 

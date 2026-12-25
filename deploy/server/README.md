@@ -146,8 +146,7 @@ device, or a new `rotate/begin`, clears what it left.
 "device + password": a device session (an agent token gets `403 device_required`) and the
 account's password (`401 wrong_password`). Names (`device_name`, token `name`) are trimmed and
 1 to 100 characters, else `400 name_invalid`. Token scopes: `sync`, `account:read`, `devices:write`,
-`tokens:write`, `pair`; a device session has them all. (0.5 dropped the `taskwarrior` scope; the
-upgrade takes it out of existing tokens.)
+`tokens:write`, `pair`; a device session has them all.
 
 ### Push registration
 
@@ -221,20 +220,8 @@ Each exits 0, or 1 with the error on stderr.
 
 ### Upgrading the account database
 
-0.7.0 moves it to schema version 5 (push keys and the VAPID key). After that, 0.6.0 refuses the
-database ("the database has schema version 5; this build knows up to 4"), so take a backup first.
-Steps: [`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-06).
-
-0.6.0 moves it to schema version 4 (a stable id per account). After that, 0.5.0 refuses the
-database ("the database has schema version 4; this build knows up to 3"), so take a backup first.
-Steps: [`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-05).
-
-0.5.0 moves `velvet-server.sqlite3` to schema version 3 on its first start. It refuses to start if
-an account is still on key format 1 ("the database has accounts on key format 1; upgrade through
-prio-server 0.4.x and run `prio key rotate` on each, then start 0.5"), and changes nothing then.
-After the upgrade, 0.4.0 refuses the database ("the database has schema version 3; this build
-knows up to 2"), so the way back is a backup taken before. Steps:
-[`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-04).
+From a release before 0.7.0, update to 0.14.0 first: later versions refuse the database and change
+nothing. Steps: [`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-before-07).
 
 ## The prefix
 
