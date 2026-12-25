@@ -990,6 +990,10 @@ where
             Err(e) => return (Some(store), Err(e)),
         }
     }
+    // Its settings would be written here as schema 2, which no longer opens.
+    if remote.meta.as_ref().is_some_and(|m| m.schema == 2) {
+        return (Some(store), Err(crate::store::schema_2_data()));
+    }
     let own_has = match store.own_records(&remote.record_uuids).await {
         Ok(own) => has_data(&own),
         Err(e) => return (Some(store), Err(e)),
@@ -3179,6 +3183,68 @@ mod tests {
                 assert_eq!(s.snapshot().meta.my_tasks_name.as_deref(), Some("Mine"));
                 assert_clean(&dir);
             }
+        }
+    }
+
+    /// An account that only ever had Velvet 0.7's (schema 2) data: joining it
+    /// is refused, and neither side changes.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn joining_an_account_with_only_schema_2_data_is_refused() {
+        use taskchampion::storage::inmemory::InMemoryStorage;
+        use taskchampion::{Operations, TaskData};
+        let Some(srv) = crate::test_support::spawn_velvet_server() else {
+            return;
+        };
+        let k = Account::new(&srv).await;
+        let mut old = Store::open_bare(InMemoryStorage::new(), chrono_tz::UTC)
+            .await
+            .unwrap();
+        let mut ops = Operations::new();
+        for (uuid, props) in [
+            (
+                crate::keys::META_UUID,
+                [("status", "prio-meta"), ("prio.schema", "2")],
+            ),
+            (
+                uuid::Uuid::from_u128(1),
+                [("status", "pending"), ("description", "from 0.7")],
+            ),
+        ] {
+            let mut data = TaskData::create(uuid, &mut ops);
+            for (key, value) in props {
+                data.update(key, Some(value.into()), &mut ops);
+            }
+        }
+        old.commit_as_is(ops).await.unwrap();
+        old.sync(&k.config(false)).await.unwrap();
+        let server = probe_remote(&k.config(false)).await.unwrap();
+
+        for mode in [
+            None,
+            Some(JoinMode::Merge),
+            Some(JoinMode::KeepRemote),
+            Some(JoinMode::KeepLocal),
+        ] {
+            let (dir, b) = device(true).await;
+            if mode.is_some() {
+                add(&b, "mine").await;
+            }
+            let before = b.snapshot();
+            let err = b.join(k.config(false), None, mode).await.unwrap_err();
+            assert_eq!(err, crate::store::schema_2_data(), "{mode:?}");
+            assert_eq!(b.snapshot(), before, "{mode:?}");
+            assert_eq!(
+                probe_remote(&k.config(false)).await.unwrap(),
+                server,
+                "{mode:?}"
+            );
+            assert_clean(&dir);
+            // And it opens again.
+            drop(b);
+            let path = dir.as_ref().unwrap().path().to_path_buf();
+            let b = Engine::open_sqlite(path, cfg()).await.unwrap();
+            assert_eq!(b.snapshot(), before, "{mode:?}");
         }
     }
 
