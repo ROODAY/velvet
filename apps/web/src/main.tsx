@@ -6,10 +6,13 @@ import "./assets/material-symbols.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
+import { getEngine } from "./engine/client";
 import { EngineProvider } from "./state/EngineProvider";
+import { keepDrafts } from "./tasks/drafts";
 import { installTestHook } from "./testHook";
 
 installTestHook();
+keepDrafts(getEngine);
 // Ask the browser not to evict the tasks under storage pressure. Best effort: the answer and any error are ignored.
 void Promise.resolve(navigator.storage?.persist?.()).catch(() => undefined);
 

@@ -1,56 +1,8 @@
 import '../rust/api/types.dart';
 
-/// Ports of `apps/web/src/lib/moves.ts` and `apps/web/src/dnd/drop.ts`: they
-/// only map a gesture to a [MoveToDto]. No order keys, no legality: the core
-/// computes positions and refuses illegal moves (repeating tasks, ...).
-
-enum MoveAction { up, down, top, bottom, indent, unindent }
-
-/// Move to the top of the task's siblings.
-MoveToDto topOf(TaskItemDto item) =>
-    MoveToDto(list: item.list, parent: item.parent, after: null);
-
-/// A subtask becomes a task, right below its former parent.
-MoveToDto unindentOf(TaskItemDto item) =>
-    MoveToDto(list: item.list, parent: null, after: item.parent);
-
-/// Where a keyboard-style move sends task [id], from the card's open tasks in
-/// display order; null when it would not move.
-MoveToDto? keyMove(List<TaskNodeDto> open, String id, MoveAction action) {
-  final top = open.indexWhere((n) => n.task.id == id);
-  final parentNode = top >= 0
-      ? null
-      : open.where((n) => n.subtasks.any((s) => s.id == id)).firstOrNull;
-  final siblings = top >= 0
-      ? [for (final n in open) n.task]
-      : (parentNode?.subtasks ?? const <TaskItemDto>[]);
-  final at = siblings.indexWhere((s) => s.id == id);
-  if (at < 0) return null;
-  final item = siblings[at];
-  MoveToDto to(String? after) =>
-      MoveToDto(list: item.list, parent: item.parent, after: after);
-  String? idAt(int i) => i >= 0 && i < siblings.length ? siblings[i].id : null;
-  switch (action) {
-    case MoveAction.up:
-      return at == 0 ? null : to(idAt(at - 2));
-    case MoveAction.down:
-      return at == siblings.length - 1 ? null : to(siblings[at + 1].id);
-    case MoveAction.top:
-      return at == 0 ? null : to(null);
-    case MoveAction.bottom:
-      return at == siblings.length - 1 ? null : to(siblings.last.id);
-    case MoveAction.unindent:
-      return item.parent == null ? null : unindentOf(item);
-    case MoveAction.indent:
-      if (item.parent != null || top <= 0) return null;
-      final above = open[top - 1];
-      return MoveToDto(
-        list: item.list,
-        parent: above.task.id,
-        after: above.subtasks.lastOrNull?.id,
-      );
-  }
-}
+/// Port of `apps/web/src/dnd/drop.ts`: it only maps a gesture to a [MoveToDto].
+/// No order keys, no legality: the core computes positions and refuses illegal
+/// moves (repeating tasks, ...).
 
 /// A list's open rows flattened in display order.
 class DropRow {

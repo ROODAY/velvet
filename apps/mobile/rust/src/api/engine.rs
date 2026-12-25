@@ -179,23 +179,6 @@ pub fn reminder_set(
     Ok(views::reminder_set(&e.snapshot(), now, from, to, all_day_at).into())
 }
 
-/// Reminders firing in `[from_ms, to_ms]`; all-day tasks fire at
-/// `all_day_minutes` past local midnight when given.
-#[flutter_rust_bridge::frb(sync)]
-pub fn reminders(
-    from_ms: i64,
-    to_ms: i64,
-    all_day_minutes: Option<u32>,
-) -> BridgeResult<Vec<ReminderDto>> {
-    let all_day_at = all_day_time(all_day_minutes)?;
-    let (from, to) = (instant(from_ms)?, instant(to_ms)?);
-    let e = engine()?;
-    Ok(views::reminders(&e.snapshot(), from, to, all_day_at)
-        .into_iter()
-        .map(Into::into)
-        .collect())
-}
-
 #[flutter_rust_bridge::frb(sync)]
 pub fn revision() -> BridgeResult<u64> {
     Ok(engine()?.revision())
@@ -468,10 +451,6 @@ mod tests {
         assert_eq!(task("x".into()).unwrap_err().kind, "invalid_input");
         assert_eq!(
             set_tz("Mars/Base".into()).await.unwrap_err().kind,
-            "invalid_input"
-        );
-        assert_eq!(
-            reminders(i64::MAX, 0, None).unwrap_err().kind,
             "invalid_input"
         );
     }

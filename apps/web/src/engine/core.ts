@@ -510,7 +510,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     switch (req.op) {
       case "exec": {
         const before = velvet.revision();
-        const out: unknown = await edits.run(req.command);
+        const out: unknown = await edits.run(req.command, req.taskId);
         if (velvet.revision() !== before) scheduleEditSync();
         return out;
       }

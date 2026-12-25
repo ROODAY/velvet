@@ -4,7 +4,7 @@
 //! Ported from TaskChampion 3.2.0 (https://github.com/GothenburgBitFactory/taskchampion,
 //! MIT license, (c) Dustin J. Mitchell and contributors): `src/task/iter.rs`
 //! (`str2rrule`, here `parse_iter`, the Taskwarrior shorthand and ISO-8601 parsing,
-//! `selects_within_period`, `without_count`, `bake`) and the
+//! `selects_within_period`, `without_count`) and the
 //! `fixed` / `fixed+` / `chained` next-date logic of `Task::set_iterative_completed`
 //! and `spawn_successor` in `src/task/task.rs`. TaskChampion computes in
 //! `local_tz()` (UTC on wasm, the process's zone elsewhere); here the zone is a
@@ -92,22 +92,6 @@ pub fn without_count(rule: &RRule<Unvalidated>) -> Result<RRule<Unvalidated>> {
             "Could not rebuild rule {stripped:?} without its COUNT: {e}"
         ))
     })
-}
-
-/// Parse an `iter` value and check that it can make a usable schedule
-/// from `anchor`
-pub fn bake(iter: &str, anchor: DateTime<Tz>) -> Result<(RRule<Unvalidated>, RRuleSet)> {
-    if iter.trim().is_empty() {
-        return Err(Error::InvalidInput(
-            "Iterative tasks require a non-empty 'iter' value.".into(),
-        ));
-    }
-    let unvalidated = parse_iter(iter)?;
-    let rule = unvalidated
-        .clone()
-        .validate(anchor)
-        .map_err(|e| Error::InvalidInput(format!("Couldn't validate rrule: {e}")))?;
-    Ok((unvalidated, RRuleSet::new(anchor).rrule(rule)))
 }
 
 /// Converts an iteration description string to a RRule.

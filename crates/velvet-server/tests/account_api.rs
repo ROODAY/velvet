@@ -21,17 +21,6 @@ use velvet_server::sync::storage::SyncStorage;
 use velvet_server::testing::Receiver;
 use velvet_server::{Config, SignupMode};
 
-/// 0.4's `velvet_core::account::Me`, whose `allow_taskwarrior` has no default.
-#[derive(serde::Deserialize)]
-#[allow(dead_code)]
-struct Me04 {
-    email: String,
-    email_verified: bool,
-    client_id: Uuid,
-    key_format: u8,
-    allow_taskwarrior: bool,
-}
-
 /// Longer than the tests' 300 ms coalescing window.
 const SETTLE: Duration = Duration::from_millis(600);
 
@@ -400,21 +389,8 @@ async fn token_scopes_are_enforced() {
     fields.sort();
     assert_eq!(
         fields,
-        [
-            "allow_taskwarrior",
-            "client_id",
-            "email",
-            "email_verified",
-            "key_format",
-            "uid"
-        ]
+        ["client_id", "email", "email_verified", "key_format", "uid"]
     );
-    // 0.4 clients require `allow_taskwarrior`; it stays `false` until 1.0.
-    assert_eq!(me.body["allow_taskwarrior"], json!(false));
-    let old: Me04 = serde_json::from_value(me.body.clone()).unwrap();
-    assert!(!old.allow_taskwarrior);
-    assert_eq!(old.key_format, 2);
-    // And 0.5's `Me` ignores it.
     let new: velvet_core::account::Me = serde_json::from_value(me.body.clone()).unwrap();
     assert_eq!(new.email, "ana@example.com");
     assert_eq!(new.key_format, 2);

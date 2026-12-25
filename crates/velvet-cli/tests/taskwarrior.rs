@@ -207,48 +207,6 @@ fn writes_rc_and_include_with_yes() {
     assert_eq!(taskwarrior_tokens(&acct).len(), 1);
 }
 
-/// Prio 0.7's include points at `prio-cli`, which the upgrade moved: it is
-/// replaced in place, with its comment, never left beside a second include.
-#[test]
-fn replaces_the_prio_include() {
-    let Some(srv) = spawn_velvet_server() else {
-        return;
-    };
-    let (d, _acct, _) = cli_device(&srv);
-    let d = d.path();
-    let old = "include /home/me/.local/share/prio-cli/taskwarrior.rc";
-    let before = format!(
-        "data.location=~/.task\n# Prio sync (prio taskwarrior)\n{old}\nnews.version=3.6.0\n"
-    );
-    let home = Home::with_taskrc(&before);
-
-    // Asked first; "n" leaves the file alone and says why Taskwarrior fails.
-    let out = tw(d, &home, &[], "n\n");
-    assert_eq!(out.code, 0, "{}", out.all());
-    assert!(
-        out.all().contains("Replace the old Prio line"),
-        "{}",
-        out.all()
-    );
-    assert!(
-        out.all().contains("won't run until that line is removed"),
-        "{}",
-        out.all()
-    );
-    assert_eq!(home.taskrc_text(), before);
-
-    let out = tw_ok(d, &home, &["--yes"]);
-    assert!(out.stdout.contains(DONE), "{}", out.all());
-    let want = format!(
-        "data.location=~/.task\n# Velvet sync (velvet taskwarrior)\n{}\nnews.version=3.6.0\n",
-        include(d)
-    );
-    assert_eq!(home.taskrc_text(), want);
-    // Run again: nothing to replace, nothing appended.
-    tw_ok(d, &home, &["--yes"]);
-    assert_eq!(home.taskrc_text(), want);
-}
-
 #[test]
 fn asks_before_changing_the_taskrc() {
     let Some(srv) = spawn_velvet_server() else {

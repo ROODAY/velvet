@@ -644,8 +644,6 @@ async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult
             "uid": a.uid,
             "client_id": a.client_id,
             "key_format": a.key_format,
-            // 0.4 clients require this field; remove at 1.0.
-            "allow_taskwarrior": false,
         }),
     )
 }

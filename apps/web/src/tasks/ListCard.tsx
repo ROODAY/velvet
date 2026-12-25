@@ -6,6 +6,7 @@ import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { Heading } from "../core/generated/Heading";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
+import type { NewTask } from "../core/generated/NewTask";
 import type { SortMode } from "../core/generated/SortMode";
 import type { TaskItem } from "../core/generated/TaskItem";
 import type { TaskNode } from "../core/generated/TaskNode";
@@ -234,7 +235,9 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
 
   const leave = (key: number) => setLeft((l) => l.filter((e) => e.key !== key));
 
-  const saveNew = async (parent: string | null, key: number, v: EditorValues, how: SaveHow): Promise<boolean> => {
+  const taskOf = (parent: string | null, v: EditorValues): NewTask => ({ list: v.list ?? list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred: v.starred, repeat: v.repeat, nag: v.nag ?? undefined, priority: v.priority ?? undefined, tags: v.tags });
+
+  const saveNew = async (parent: string | null, key: number, v: EditorValues, how: SaveHow, id: string | undefined): Promise<boolean> => {
     if (how === "chain") {
       // The next editor opens now, not after the save (which waits for a sync in progress): typing goes on meanwhile.
       setLeft((l) => (l.some((e) => e.key === key) ? l : [{ kind: "new", key, parent }, ...l]));
@@ -245,7 +248,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
         [...titles].find((el) => el !== document.activeElement)?.focus();
       } else setEditing({ kind: "new", key: keySeq.current++, parent, list: v.list ?? undefined });
     }
-    const out = await run<CommandOutput>({ AddTask: { list: v.list ?? list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred: v.starred, repeat: v.repeat, nag: v.nag ?? undefined, priority: v.priority ?? undefined, tags: v.tags } });
+    const out = await run<CommandOutput>({ AddTask: taskOf(parent, v) }, undefined, id);
     if (out === undefined) return false;
     await viewsLoaded(); // what was typed stays in view until the task's own row is there
     const created = typeof out === "object" && "Task" in out ? out.Task : null;
@@ -370,7 +373,8 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
           pick={starred && parent === null ? { lists, first: chosen ?? list } : undefined}
           now={now}
           tz={tz}
-          onSave={(v, how) => saveNew(parent, key, v, how)}
+          newTask={(v) => taskOf(parent, v)}
+          onSave={(v, how, _base, id) => saveNew(parent, key, v, how, id)}
           onCancel={() => {
             leave(key);
             closeIf((x) => x.kind === "new" && x.key === key, parent ?? tabStopId ?? null);

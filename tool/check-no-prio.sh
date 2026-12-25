@@ -42,17 +42,13 @@ ALLOW=(
   # Persisted wipe markers and backup suffix (files on users disks) and their temp dirs in tests.
   '^crates/velvet-core/src/engine\.rs$|||prio-wipe'
   '^crates/velvet-cli/(src|tests)/[a-z_]+\.rs$|||prio-wipe'
-  # Legacy migration code and tests: data folder, database file, IndexedDB names, localStorage keys.
-  '^crates/velvet-cli/(src|tests)/(files|main)\.rs$|||migrate_from_prio|prio-cli|Prio|prio folder|prio_folder'
-  '^crates/velvet-server/(src/accounts/db\.rs|src/lib\.rs|tests/db_rename\.rs)$|||prio-server\.sqlite3|Prio'
-  # `velvet taskwarrior` replaces the include line Prio 0.7 wrote (`# Prio sync`, `.../prio-cli/taskwarrior.rc`).
-  '^crates/velvet-cli/(src/(taskrc|account_cmd)|tests/taskwarrior)\.rs$|||prio-cli|Prio|prio_include|PRIO_INCLUDE|prio taskwarrior'
+  # The old database file the server refuses.
+  '^crates/velvet-server/src/lib\.rs$|||prio-server\.sqlite3|Prio'
   # Old-code refusal: the prio:// scheme check, its message, and the rejected prio1:/prio2: key prefixes.
-  '^crates/velvet-(core|cli)/src/(key|pairing|account_cmd)\.rs$|||prio://|PRIO://|prio[12]:|PRIO1:|from Prio|old_prio_code|made by Prio'
+  '^crates/velvet-core/src/(key|pairing)\.rs$|||prio://|PRIO://|prio[12]:|PRIO1:|from Prio|old_prio_code|made by Prio'
   '^apps/mobile/(lib|test)/.*\.dart$|||prio[12]:|Prio 0\.4'
-  # Historical upgrade notes (Prio 0.3/0.4) and the owner's old compose volume name.
-  '^docs/self-hosting\.md$|||prio-server 0\.4|prio key rotate|upgrading-from-prio'
-  '^deploy/server/README\.md$|||Prio 0\.3|prio-server 0\.4|prio key rotate'
+  # Upgrade notes and the old compose volume name.
+  '^docs/self-hosting\.md$|||upgrading-from-prio'
   '^docs/testing/migration-0\.3-rehearsal\.md$|||prioKey|prio_sync-data'
   '^deploy/docker-compose\.yml$|||name: prio|prio_sync-data|upgrading-from-prio'
   # The owner's real keystore path and alias.

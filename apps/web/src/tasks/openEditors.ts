@@ -1,3 +1,4 @@
+import type { Draft } from "./drafts";
 import { followChange, undoChange, type TagChange } from "../lib/tags";
 
 /** What an editor's draft adds to its task's tags and takes from them. */
@@ -8,6 +9,8 @@ export const NO_EDITS: TagEdits = { added: [], removed: [] };
 type OpenEditor = {
   /** Leaves it as Esc does: resolves false when the save failed. */
   leave(): Promise<boolean>;
+  /** What leaving it would save; null for nothing, or when that is saved. */
+  draft(): Draft | null;
   tagEdits(): TagEdits;
   setTagEdits(edits: TagEdits): void;
 };
@@ -25,6 +28,9 @@ export function editorOpened(editor: OpenEditor): () => void {
 export async function saveEditors(): Promise<boolean> {
   return (await Promise.all([...open].map((e) => e.leave()))).every(Boolean);
 }
+
+/** What the open editors hold unsaved, for a page that goes. */
+export const openDrafts = (): Draft[] => [...open].flatMap((e) => e.draft() ?? []);
 
 /** A tag was renamed or deleted here: the drafts of the open editors follow. Returns what an Undo does to those open by then. */
 export function followInEditors(change: TagChange): () => void {

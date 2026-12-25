@@ -98,7 +98,8 @@ step 3. After that, these copies are the only way back to Prio 0.7.
    ```
 
    On its first start the server renames `prio-server.sqlite3` (and its
-   `-wal` and `-shm` files) to `velvet-server.sqlite3` in the data folder. The
+   `-wal` and `-shm` files) to `velvet-server.sqlite3` in the data folder (up to
+   0.14.0; later versions refuse to start while only the old file is there). The
    log shows `velvet-server listening`. The root page says
    `Velvet server v<version>`.
 
@@ -116,7 +117,8 @@ cargo install --locked --path crates/velvet-cli
 
 The first `velvet` command moves your data folder `prio-cli` to `velvet-cli`
 by itself (it prints "Moved your data from ... to ..."), session and key
-included.
+included. Versions after 0.14.0 don't: they leave `prio-cli`, and the old
+Taskwarrior line below, as they are.
 
 **If you use Taskwarrior, do this before the first `velvet sync`:**
 
