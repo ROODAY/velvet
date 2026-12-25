@@ -663,7 +663,6 @@ class _SyncSectionState extends State<SyncSection> {
         SettingsTile(
           title: syncText(
             status,
-            pendingUpload: sync.unfinishedUploadTo,
             restored: scope.settings.serverRestored ?? false,
           ),
           subtitle: since,
@@ -736,19 +735,12 @@ class _SyncSectionState extends State<SyncSection> {
     final sync = _sync!;
     final settled = _settled;
     if (sync.mismatchOffer) {
-      final upload = sync.unfinishedUploadTo != null;
-      // Keyed: an open confirmation doesn't carry from one offer to the other.
-      return _MismatchOffer(
-        key: ValueKey(upload),
-        upload: upload,
-        rejoin: account?.syncedBefore ?? false,
-      );
+      return _MismatchOffer(rejoin: account?.syncedBefore ?? false);
     }
     if (settled == null || !needsAction(settled) && !rotationPending(settled)) {
       return null;
     }
     return switch (settled) {
-      SyncStatus.unknownAccount => const _UploadOffer(),
       SyncStatus.emailUnconfirmed when account != null => ResendEmail(
         email: account.email,
       ),
@@ -782,11 +774,9 @@ mixin _Op<T extends StatefulWidget> on State<T> {
 
 /// After a `history_mismatch`: "Use the server's tasks" (asks first: it drops
 /// this device's unsynced changes), "Merge" (at once), and on a device that
-/// synced with the account before "Add this device's changes". After
-/// `upload_pending` ([upload]), "Retry the upload" instead of "Merge".
+/// synced with the account before "Add this device's changes".
 class _MismatchOffer extends StatefulWidget {
-  const _MismatchOffer({super.key, required this.upload, required this.rejoin});
-  final bool upload;
+  const _MismatchOffer({required this.rejoin});
   final bool rejoin;
 
   @override
@@ -805,43 +795,10 @@ class _MismatchOfferState extends State<_MismatchOffer>
 
   @override
   Widget build(BuildContext context) {
-    final accounts = VelvetScope.of(context).accounts;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        MismatchChoices(
-          busy: busy,
-          onChoose: _resolve,
-          rejoin: widget.rejoin,
-          onRetryUpload: widget.upload
-              ? () => run(accounts.uploadSession)
-              : null,
-        ),
-        if (error case final e?) InlineError(e),
-      ],
-    );
-  }
-}
-
-/// After "This server has no tasks for your account": upload this device's.
-class _UploadOffer extends StatefulWidget {
-  const _UploadOffer();
-
-  @override
-  State<_UploadOffer> createState() => _UploadOfferState();
-}
-
-class _UploadOfferState extends State<_UploadOffer> with _Op<_UploadOffer> {
-  @override
-  Widget build(BuildContext context) {
-    final accounts = VelvetScope.of(context).accounts;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        FilledButton(
-          onPressed: busy ? null : () => run(accounts.uploadSession),
-          child: const Text("Upload this device's tasks"),
-        ),
+        MismatchChoices(busy: busy, onChoose: _resolve, rejoin: widget.rejoin),
         if (error case final e?) InlineError(e),
       ],
     );

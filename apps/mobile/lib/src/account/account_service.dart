@@ -568,7 +568,7 @@ class AccountService {
     }),
   );
 
-  /// After an upload or a join the person chose: records the account, and
+  /// After a join the person chose: records the account, and
   /// finishes an adopted key's switch (its pending key is this account's
   /// now), so the next sync doesn't adopt and rejoin it again.
   Future<void> _joined(SignedSession x) async {
@@ -579,15 +579,6 @@ class AccountService {
       settings.lastClientId = x.account.clientId;
     }
   }
-
-  /// The unknown-account recovery: uploads this device's tasks to the
-  /// session's server.
-  Future<void> uploadSession() => _held(
-    () => _withSession((x) async {
-      await engine.uploadSession(configOf(x));
-      await _joined(x);
-    }),
-  );
 
   /// The history-mismatch recovery with [mode]; returns what a
   /// [JoinModeDto.rejoin] did with this device's changes (none for the

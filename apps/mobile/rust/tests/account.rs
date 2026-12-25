@@ -90,7 +90,7 @@ async fn account_session_sync_and_rotation() {
     }))
     .await
     .unwrap();
-    upload_session(cfg.clone()).await.unwrap();
+    join_session(cfg.clone(), None, None).await.unwrap();
     assert_eq!(
         check_session_key(cfg.clone()).await.unwrap(),
         KeyFoundDto::Unlocks

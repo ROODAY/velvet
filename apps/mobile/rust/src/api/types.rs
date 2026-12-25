@@ -11,7 +11,7 @@ use velvet_core::engine::{Command, CommandOutput};
 /// The error every fallible bridge function returns. `kind` is
 /// `VelvetError::kind()`. `code` tells refusals apart (as the web's error
 /// body does): the server's code on an `account` error (`wrong_password`,
-/// `account_disabled`, `http_404`, ...), and `other_tasks`, `no_tasks` or
+/// `account_disabled`, `http_404`, ...), and `other_tasks` or
 /// `choose_join` for the core's rejoin and join refusals.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BridgeError {
@@ -33,7 +33,6 @@ impl From<VelvetError> for BridgeError {
         let code = match &e {
             VelvetError::Account { code, .. } => Some(code.clone()),
             e if core::join::is_other_tasks(e) => Some("other_tasks".to_string()),
-            e if core::join::is_no_tasks(e) => Some("no_tasks".to_string()),
             e if core::engine::is_choose_join(e) => Some("choose_join".to_string()),
             _ => None,
         };

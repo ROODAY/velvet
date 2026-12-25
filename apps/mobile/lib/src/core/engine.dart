@@ -19,7 +19,7 @@ class VelvetException implements Exception {
 
   /// Tells refusals apart: the server's code on an `account` error
   /// (`wrong_password`, `account_disabled`, `http_404`, ...), or
-  /// `other_tasks`, `no_tasks` or `choose_join` for the core's rejoin and
+  /// `other_tasks` or `choose_join` for the core's rejoin and
   /// join refusals.
   final String? code;
 
@@ -73,11 +73,6 @@ abstract class EngineApi {
 
   /// A broadcast stream of engine revisions, one per change.
   Stream<int> changes();
-
-  /// The server an unfinished [uploadSession] is for, or null. The core
-  /// keeps it: while set, syncs and joins to it retry the upload, and to any
-  /// other server fail with `upload_pending` (except a keep-remote join).
-  Future<String?> pendingUpload();
 
   /// Whether this device holds a live task or list.
   bool hasLocalData();
@@ -233,7 +228,6 @@ abstract class EngineApi {
 
   /// Combines this device with the account's new history.
   Future<RejoinDto> rejoin(SessionConfigDto cfg);
-  Future<SyncResultDto> uploadSession(SessionConfigDto cfg);
 
   /// Starts a key rotation and uploads the tasks under a new key. Keep the
   /// pending key until [rotateCommit] says what happened.
@@ -390,9 +384,6 @@ class RustEngineApi implements EngineApi {
     );
     return controller.stream;
   }
-
-  @override
-  Future<String?> pendingUpload() => _guardAsync(rust.pendingUpload);
 
   @override
   String normalizeServer(String url) =>
@@ -667,10 +658,6 @@ class RustEngineApi implements EngineApi {
       _guardAsync(
         () => rust.knowsAccount(clientId: clientId, lastClientId: lastClientId),
       );
-
-  @override
-  Future<SyncResultDto> uploadSession(SessionConfigDto cfg) =>
-      _guardAsync(() => rust.uploadSession(cfg: cfg));
 
   @override
   Future<PendingKeyDto> rotatePrepare(SessionConfigDto cfg, String password) =>

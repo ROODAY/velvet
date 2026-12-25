@@ -61,10 +61,7 @@ class FakeEngineApi implements EngineApi {
   );
   JoinCheckDto? joinCheckResult;
 
-  /// [pendingUpload]'s answer.
-  String? pendingUploadResult;
-
-  /// When set, [syncSession], [joinSession] and [uploadSession] wait for it.
+  /// When set, [syncSession] and [joinSession] wait for it.
   Completer<void>? gate;
 
   /// When set, the commands sent from then on wait for it.
@@ -301,10 +298,6 @@ class FakeEngineApi implements EngineApi {
     calls.add('changes');
     return _changes.stream;
   }
-
-  @override
-  Future<String?> pendingUpload() =>
-      _async('pendingUpload', () => pendingUploadResult);
 
   /// Like the core: trims, drops a trailing `/`, needs http(s) and a host.
   @override
@@ -690,13 +683,6 @@ class FakeEngineApi implements EngineApi {
     _cfgCall('rejoin', cfg),
     () => const RejoinDto(changed: false, applied: 0, leftOut: 0),
   );
-
-  @override
-  Future<SyncResultDto> uploadSession(SessionConfigDto cfg) =>
-      _nextAsync(_cfgCall('uploadSession', cfg), () async {
-        await gate?.future;
-        return syncResult;
-      });
 
   /// Default: a new client id and key, from the config's client id.
   @override

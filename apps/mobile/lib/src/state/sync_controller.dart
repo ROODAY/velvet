@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import '../account/session_sync.dart';
 import '../core/engine.dart';
 import '../util/bounded.dart';
-import '../util/host.dart';
 import 'clock.dart';
 import 'secret_store.dart';
 import 'settings.dart';
@@ -15,12 +14,6 @@ export '../account/session_sync.dart' show SyncStatus, KeySettled;
 /// The words for `history_mismatch`, also the web's.
 const historyMismatchText =
     "This server's tasks don't match this device's. Choose which to keep.";
-
-/// The words for `upload_pending`: an upload to [server] hasn't finished,
-/// so this device syncs nowhere else until it does (also the web's).
-String uploadPendingText(String? server) =>
-    "This device's upload to ${server == null ? 'another server' : hostOf(server)} "
-    "hasn't finished. Retry it, or use the server's tasks.";
 
 class SyncController extends ChangeNotifier {
   final EngineApi _engine;
@@ -40,13 +33,9 @@ class SyncController extends ChangeNotifier {
   SyncStatus status;
   DateTime? lastSynced;
 
-  /// Set by a `history_mismatch` or `upload_pending` and kept while a later
-  /// sync runs (its status flips to syncing for a moment), so the offer and
+  /// Set by a `history_mismatch` and kept while a later sync runs (its status flips to syncing for a moment), so the offer and
   /// its confirmation stay up. Ended by any other outcome.
   bool _mismatch = false;
-
-  /// With `upload_pending`: the server the core's unfinished upload is for.
-  String? _unfinishedUpload;
 
   /// What the last attempt's adopted key added, and how a pending key
   /// settled: each told once (the snackbar), see [takeApplied].
@@ -102,20 +91,13 @@ class SyncController extends ChangeNotifier {
     if (_disposed || s == status) return;
     status = s;
     if (s != SyncStatus.syncing) {
-      _mismatch =
-          s == SyncStatus.historyMismatch || s == SyncStatus.uploadPending;
-      if (s != SyncStatus.uploadPending) _unfinishedUpload = null;
+      _mismatch = s == SyncStatus.historyMismatch;
     }
     notifyListeners();
   }
 
-  /// Whether to offer "Use the server's tasks" and "Merge" (or, with
-  /// [unfinishedUploadTo], the upload's retry in place of "Merge").
+  /// Whether to offer "Use the server's tasks" and "Merge".
   bool get mismatchOffer => _mismatch;
-
-  /// After `upload_pending`: the server the unfinished upload is for, where
-  /// the offer retries it. Null otherwise.
-  String? get unfinishedUploadTo => _mismatch ? _unfinishedUpload : null;
 
   /// The host the server moved to, once: the next call returns null.
   String? takeMovedNotice() {
@@ -230,11 +212,6 @@ class SyncController extends ChangeNotifier {
       keySettles++;
       lastKeySettled = a.keySettled;
       tell = true;
-    }
-    if (a.status == SyncStatus.uploadPending) {
-      _unfinishedUpload = a.pendingUpload;
-      // A status that is already uploadPending doesn't notify by itself.
-      if (a.status == status) tell = true;
     }
     final before = status;
     _setStatus(a.status);

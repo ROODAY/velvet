@@ -245,16 +245,6 @@ void main() {
       expect(r.settings.lastMoveCheck, isNull);
     });
 
-    test('upload_pending names the server', () async {
-      final r = await rig();
-      r.engine
-        ..fail('syncSession', err('upload_pending'))
-        ..pendingUploadResult = newServer;
-      final a = await syncAttempt(r.deps);
-      expect(a.status, SyncStatus.uploadPending);
-      expect(a.pendingUpload, newServer);
-    });
-
     test('a pending key is adopted and rejoined', () async {
       final r = await rig(pending: pendingKey);
       r.engine
@@ -341,17 +331,6 @@ void main() {
         expect(r.log, ['me -@$server']);
         expect(r.backend.values.containsKey('pendingKey'), isTrue);
         expect(r.backend.values['encryptionKey'], key);
-      },
-    );
-
-    test(
-      'a pending key whose history has no tasks offers the upload',
-      () async {
-        final r = await rig(pending: pendingKey);
-        r.engine
-          ..answer('me', me(newId))
-          ..fail('rejoin', err('invalid_input', code: 'no_tasks'));
-        expect((await syncAttempt(r.deps)).status, SyncStatus.unknownAccount);
       },
     );
 
@@ -768,7 +747,6 @@ void main() {
           ..fail('syncSession', err('sync_unreachable'))
           ..answer('checkMovedSession', newServer),
         'rotation': (e) => e.fail('syncSession', err('rotation_in_progress')),
-        'upload pending': (e) => e.fail('syncSession', err('upload_pending')),
         'mismatch': (e) =>
             e.fail('syncSession', err('invalid_input', code: 'choose_join')),
         'error': (e) => e.fail('syncSession', err('corrupt')),
