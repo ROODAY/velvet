@@ -12,8 +12,7 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
 - **Port:** `8080`.
 - **Volume:** `/data` (`DATA_DIR`) holds both databases:
   - `taskchampion-sync-server.sqlite3`: the sync data (encrypted task history), in the stock sync
-    server's schema. A data directory the stock server wrote opens as is, but no account owns its
-    data (see [Moving from taskchampion-sync-server](#moving-from-taskchampion-sync-server)).
+    server's schema.
   - `velvet-server.sqlite3`: accounts, sessions, invites, email links, pairing grants, pending key
     rotations, push registrations (with their keys) and the server's VAPID signing key.
 
@@ -219,14 +218,6 @@ docker compose exec velvet-server velvet-server admin <command>
 | `orphans` | Client ids in the sync database that no account owns (left from before accounts), one per line, then the count. Deletes nothing. |
 
 Each exits 0, or 1 with the error on stderr.
-
-### Moving from taskchampion-sync-server
-
-velvet-server opens the stock server's data directory as is (the files must belong to uid `65532`:
-run `docker run --rm -v <volume>:/data alpine chown -R 65532:65532 /data` once), but since 0.5 no
-account can take over the data stored there: `admin orphans` lists its client id. A Prio 0.3
-install upgrades through prio-server 0.4.x first, as described
-[in the v0.4.0 guide](https://github.com/porplehq/velvet/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
 
 ### Upgrading the account database
 

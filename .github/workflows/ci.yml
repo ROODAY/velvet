@@ -77,30 +77,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # Caches are saved on main only and read by pull requests (a cache
+      # saved by a pull request is visible to that pull request alone).
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Caches are saved on main only and read by pull requests (a cache
-      # saved by a pull request is visible to that pull request alone).
-      - name: Restore taskchampion-sync-server
-        id: tcss-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cargo/bin/taskchampion-sync-server
-          key: taskchampion-sync-server-0.7.1
-      - name: Install taskchampion-sync-server
-        if: steps.tcss-cache.outputs.cache-hit != 'true'
-        # rust-cache also restores ~/.cargo/bin, so the binary may be there
-        # already; plain `cargo install` refuses to overwrite it.
-        run: |
-          "$HOME/.cargo/bin/taskchampion-sync-server" --version 2>/dev/null | grep -qx 'taskchampion-sync-server 0.7.1' ||
-            cargo install taskchampion-sync-server --version 0.7.1 --locked --force
-      - name: Save taskchampion-sync-server (main only)
-        if: github.ref == 'refs/heads/main' && steps.tcss-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cargo/bin/taskchampion-sync-server
-          key: taskchampion-sync-server-0.7.1
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # The sync tests of velvet-core, the CLI and the mobile bridge each start
