@@ -106,22 +106,62 @@ fn parse_ts(s: &str, what: &str, id: &str) -> Result<(DateTime<Utc>, bool)> {
     Ok((whole, t.timestamp_subsec_nanos() == 0))
 }
 
-/// The calendar day when the instant is an all-day marker: a whole second at
-/// midnight in UTC, else at midnight in the store zone `tz`.
-fn all_day_date(t: DateTime<Utc>, whole: bool, tz: chrono_tz::Tz) -> Option<NaiveDate> {
-    if !whole {
-        return None;
-    }
-    if t.time() == chrono::NaiveTime::MIN {
-        return Some(t.date_naive());
-    }
+fn utc_midnight(t: DateTime<Utc>) -> Option<NaiveDate> {
+    (t.time() == chrono::NaiveTime::MIN).then(|| t.date_naive())
+}
+
+fn local_midnight(t: DateTime<Utc>, tz: chrono_tz::Tz) -> Option<NaiveDate> {
     let local = t.with_timezone(&tz);
     (local.time() == chrono::NaiveTime::MIN).then(|| local.date_naive())
 }
 
-fn to_when(s: &str, what: &str, id: &str, tz: chrono_tz::Tz) -> Result<When> {
+/// The calendar day when the instant is an all-day marker: a whole second at
+/// midnight in UTC (with `utc_days`), else at midnight in the store zone `tz`.
+fn all_day_date(
+    t: DateTime<Utc>,
+    whole: bool,
+    tz: chrono_tz::Tz,
+    utc_days: bool,
+) -> Option<NaiveDate> {
+    if !whole {
+        return None;
+    }
+    let utc = utc_midnight(t).filter(|_| utc_days);
+    utc.or_else(|| local_midnight(t, tz))
+}
+
+fn to_when(s: &str, what: &str, id: &str, tz: chrono_tz::Tz, utc_days: bool) -> Result<When> {
     let (t, whole) = parse_ts(s, what, id)?;
-    Ok(all_day_date(t, whole, tz).map_or(When::At(t), When::AllDay))
+    Ok(all_day_date(t, whole, tz, utc_days).map_or(When::At(t), When::AllDay))
+}
+
+/// Tasks deleted in Google, and the past occurrences of a repeat.
+fn left_out(g: &GTask) -> bool {
+    g.deleted == Some(true) || g.visibility.as_deref() == Some("PAST_HIDDEN")
+}
+
+fn current_start(g: &GTask) -> Option<&GSchedule> {
+    g.scheduled_time.iter().flatten().rfind(|s| s.current)
+}
+
+/// Whether midnight in UTC is a day in this Takeout, as in older exports.
+/// Newer ones write days at midnight in the account's zone, and then it is a
+/// time (5 pm in Los Angeles). A file doesn't say which it is, so the more
+/// common of the two midnights decides; a tie leaves it a day.
+fn has_utc_days(file: &GFile, tz: chrono_tz::Tz) -> bool {
+    let (mut utc, mut local) = (0, 0);
+    let tasks = file.items.iter().flat_map(|l| &l.items);
+    for g in tasks.filter(|g| g.created.is_some() && !left_out(g)) {
+        let start = current_start(g).and_then(|s| parse_ts(&s.start, "", "").ok());
+        if let Some((t, true)) = start {
+            match (utc_midnight(t).is_some(), local_midnight(t, tz).is_some()) {
+                (true, false) => utc += 1,
+                (false, true) => local += 1,
+                _ => {}
+            }
+        }
+    }
+    utc >= local
 }
 
 /// One non-deleted task, validated and ready to be written.
@@ -153,12 +193,13 @@ fn prepare<'a>(
     tz: chrono_tz::Tz,
     report: &mut ImportReport,
 ) -> Result<Vec<Prep<'a>>> {
+    let utc_days = has_utc_days(file, tz);
     let mut repeats = std::collections::BTreeSet::new();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for (li, list) in file.items.iter().enumerate() {
         for g in &list.items {
-            if g.deleted == Some(true) || g.visibility.as_deref() == Some("PAST_HIDDEN") {
+            if left_out(g) {
                 report.skipped += 1;
                 continue;
             }
@@ -178,13 +219,13 @@ fn prepare<'a>(
                 Some("completed") => TaskStatus::Completed,
                 Some(other) => return Err(bad(format!("task {id}: unknown status {other:?}"))),
             };
-            let current = g.scheduled_time.iter().flatten().rfind(|s| s.current);
+            let current = current_start(g);
             // Takeout tasks (they have `created`) carry the deadline in `due`;
             // API tasks carry the date in `due` and the deadline in `deadline`.
             let takeout = g.created.is_some();
             let (when, deadline) = if takeout {
                 let when = current
-                    .map(|s| to_when(&s.start, "scheduled_time", id, tz))
+                    .map(|s| to_when(&s.start, "scheduled_time", id, tz, utc_days))
                     .transpose()?;
                 let deadline = g
                     .due
@@ -192,7 +233,7 @@ fn prepare<'a>(
                     .map(|d| {
                         let (t, whole) = parse_ts(d, "due", id)?;
                         Ok::<NaiveDate, VelvetError>(
-                            all_day_date(t, whole, tz)
+                            all_day_date(t, whole, tz, true)
                                 .unwrap_or_else(|| t.with_timezone(&tz).date_naive()),
                         )
                     })
@@ -200,8 +241,8 @@ fn prepare<'a>(
                 (when, deadline)
             } else {
                 let when = match (current, &g.due) {
-                    (Some(s), _) => Some(to_when(&s.start, "scheduled_time", id, tz)?),
-                    (None, Some(d)) => Some(to_when(d, "due", id, tz)?),
+                    (Some(s), _) => Some(to_when(&s.start, "scheduled_time", id, tz, true)?),
+                    (None, Some(d)) => Some(to_when(d, "due", id, tz, true)?),
                     (None, None) => None,
                 };
                 let deadline = g
@@ -347,10 +388,20 @@ impl<S: Storage> Store<S> {
             .plan_lists(&index, &file, &mut ops, &mut report)
             .await?;
 
+        // A task deleted here stays deleted.
+        let deleted = |id: TaskId| {
+            let prev = index.task(id);
+            prev.is_some_and(|t| t.status == TaskStatus::Deleted)
+        };
         for p in &preps {
             let list = keys[p.list].clone();
             let parent = p.parent.map(|i| TaskId(preps[i].uuid));
+            let parent = parent.filter(|p| !deleted(*p));
             let id = TaskId(p.uuid);
+            if deleted(id) {
+                report.skipped += 1;
+                continue;
+            }
             let prev = index.task(id);
             let starred_at = (p.g.starred == Some(true)).then(|| {
                 p.starred_time
@@ -750,6 +801,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_deleted_task_stays_deleted_after_a_reimport() {
+        let mut s = mem_store(TZ).await;
+        s.import_google(TAKEOUT).await.unwrap();
+        let (deleted, done) = (tid("t-notes"), tid("t-star"));
+        s.delete_task(deleted).await.unwrap();
+        s.complete(done).await.unwrap();
+        let r = s.import_google(TAKEOUT).await.unwrap();
+        // One more is deleted in the file itself.
+        assert_eq!((r.tasks_created, r.tasks_updated, r.skipped), (0, 1, 2));
+        let status = |id| s.index().task(id).unwrap().status;
+        assert_eq!(status(deleted), TaskStatus::Deleted);
+        assert_eq!(status(done), TaskStatus::Open);
+    }
+
+    #[tokio::test]
+    async fn a_subtask_moved_out_of_a_deleted_task_is_kept_by_a_reimport() {
+        let mut s = mem_store(TZ).await;
+        s.import_google(API).await.unwrap();
+        let (parent, child) = (tid("p-parent"), tid("p-child-a"));
+        let out = MoveTo {
+            list: ListKey::MyTasks,
+            parent: None,
+            after: None,
+        };
+        s.move_task(child, out).await.unwrap();
+        s.delete_task(parent).await.unwrap();
+        s.import_google(API).await.unwrap();
+        assert_eq!(s.index().task(parent).unwrap().status, TaskStatus::Deleted);
+        let child = s.index().task(child).unwrap();
+        assert_eq!((child.status, child.parent), (TaskStatus::Open, None));
+    }
+
+    #[tokio::test]
     async fn repeat_survives_a_reimport() {
         let mut s = mem_store(TZ).await;
         s.import_google(TAKEOUT).await.unwrap();
@@ -1012,6 +1096,76 @@ mod tests {
             s.index().task(tid("a")).unwrap().when,
             Some(When::AllDay(day(2026, 12, 8)))
         );
+    }
+
+    /// A Takeout with one task for each start; the ids are "0", "1" and so on.
+    fn starts(starts: &[&str]) -> String {
+        let tasks: Vec<String> = starts
+            .iter()
+            .enumerate()
+            .map(|(n, start)| {
+                format!(
+                    r#"{{"id":"{n}","title":"t","created":"2026-06-01T10:00:00Z",
+                    "scheduled_time":[{{"current":true,"start":"{start}"}}]}}"#
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"items":[{{"id":"l","title":"My Tasks","items":[{}]}}]}}"#,
+            tasks.join(",")
+        )
+    }
+
+    /// 5 pm in Los Angeles is midnight in UTC, which older exports wrote for a day.
+    #[tokio::test]
+    async fn the_files_other_dates_tell_a_day_from_a_time() {
+        let five = Utc.with_ymd_and_hms(2026, 7, 2, 0, 0, 0).unwrap();
+        let (first, second) = ("2026-07-01T07:00:00Z", "2026-07-02T00:00:00Z");
+        for (dates, last) in [
+            // Days are at local midnight here, so this one is 5 pm on 1 July.
+            (vec![first, first, second], When::At(five)),
+            // Can't tell: a day, as before.
+            (vec![first, second], When::AllDay(day(2026, 7, 2))),
+            (vec![second], When::AllDay(day(2026, 7, 2))),
+        ] {
+            let mut s = mem_store(LA).await;
+            let json = starts(&dates);
+            s.import_google(&json).await.unwrap();
+            let when = |n: usize| s.index().task(tid(&n.to_string())).unwrap().when.clone();
+            assert_eq!(when(dates.len() - 1), Some(last), "{dates:?}");
+            if dates.len() > 1 {
+                assert_eq!(when(0), Some(When::AllDay(day(2026, 7, 1))));
+            }
+            let again = s.import_google(&json).await.unwrap();
+            assert_eq!(again.tasks_updated, 0);
+        }
+
+        // An older export, with one task at local midnight.
+        let mut dates = vec![second; 20];
+        dates.push(first);
+        let mut s = mem_store(LA).await;
+        s.import_google(&starts(&dates)).await.unwrap();
+        for n in 0..20 {
+            let t = s.index().task(tid(&n.to_string())).unwrap();
+            assert_eq!(t.when, Some(When::AllDay(day(2026, 7, 2))));
+        }
+    }
+
+    /// A deadline has no time, and an API dump writes every date in UTC.
+    #[tokio::test]
+    async fn deadlines_and_api_dates_stay_days() {
+        let json = starts(&["2026-07-01T07:00:00Z", "2026-07-01T07:00:00Z"]).replace(
+            r#""items":[{"id":"0""#,
+            r#""items":[
+            {"id":"takeout","created":"2026-06-01T10:00:00Z","due":"2026-07-02T00:00:00Z"},
+            {"id":"api","due":"2026-07-02T00:00:00Z"},
+            {"id":"0""#,
+        );
+        let mut s = mem_store(LA).await;
+        s.import_google(&json).await.unwrap();
+        let get = |id: &str| s.index().task(tid(id)).unwrap();
+        assert_eq!(get("takeout").deadline, Some(day(2026, 7, 2)));
+        assert_eq!(get("api").when, Some(When::AllDay(day(2026, 7, 2))));
     }
 
     #[tokio::test]

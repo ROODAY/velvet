@@ -14,6 +14,10 @@ use crate::config::Limits;
 /// Longest password accepted, in bytes.
 pub const MAX_PASSWORD_BYTES: usize = 1024;
 
+/// Longest address a new account can have, in bytes (the most SMTP can
+/// deliver to).
+pub const MAX_EMAIL_BYTES: usize = 254;
+
 /// A fresh random token: 32 bytes, base64url without padding.
 pub fn new_token() -> String {
     let mut bytes = [0u8; 32];
@@ -152,6 +156,18 @@ pub fn normalize_email(email: &str) -> Result<String, &'static str> {
         }
         _ => Err("email_invalid"),
     }
+}
+
+/// [`normalize_email`] for a new account: also `"email_invalid"` past
+/// [`MAX_EMAIL_BYTES`]. Lookups don't use it, so an older account with a
+/// longer address keeps working.
+pub fn normalize_new_email(email: &str) -> Result<String, &'static str> {
+    normalize_email(email).and_then(|email| {
+        if email.len() > MAX_EMAIL_BYTES {
+            return Err("email_invalid");
+        }
+        Ok(email)
+    })
 }
 
 #[cfg(test)]

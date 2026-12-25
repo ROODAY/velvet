@@ -397,6 +397,23 @@ void main() {
     expect(b.shownReminders, {'k': 100, 'j': 7});
   });
 
+  test('a_run_stopped_after_cancelling_posts_them_late', () async {
+    final at = nowMs + 10 * 60000;
+    engine.remindersResult = [reminder('a', at), reminder('b', at + 1000)];
+    await make().replan();
+    expect(notifier.pending, hasLength(2));
+
+    notifier.stopArming = true;
+    await expectLater(make().replan(), throwsStateError);
+    expect(notifier.pending, isEmpty);
+    notifier.stopArming = false;
+
+    clock.set(testNow.add(const Duration(minutes: 12)));
+    await make().replan();
+    expect(notifier.shown.map((s) => s.title), ['Late: T a', 'Late: T b']);
+    expect(settings.shownReminders.keys, ['a@$at', 'b@${at + 1000}']);
+  });
+
   test('reload_notifies_only_when_a_value_changed', () async {
     var n = 0;
     settings.addListener(() => n++);

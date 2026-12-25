@@ -122,6 +122,13 @@ void main() {
     r.settings.movedNotice = 'new.example.com';
     r.settings.lastUid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     r.settings.lastEmail = 'a@example.test';
+    r.settings.addDraft = const NewTaskDto(
+      list: ListKeyDto.myTasks(),
+      title: 'Call mum',
+      details: '',
+      starred: false,
+      tags: [],
+    );
     await r.service.signOut(removeData: true);
     await settle();
     expect(r.engine.callsTo('logout'), hasLength(1));
@@ -134,6 +141,7 @@ void main() {
     expect(r.settings.lastEmail, isNull);
     expect(r.settings.lastMoveCheck, isNull);
     expect(r.settings.movedNotice, isNull);
+    expect(r.settings.addDraft, isNull);
     expect(r.settings.mode, DeviceMode.welcome);
     expect(r.sync.status, SyncStatus.local);
   });

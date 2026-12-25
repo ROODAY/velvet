@@ -363,6 +363,7 @@ class AccountService {
       // They can name a list.
       settings.startList = null;
       settings.lastList = null;
+      settings.addDraft = null;
       settings.mode = DeviceMode.welcome;
     }
   });

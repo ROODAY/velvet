@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../core/engine.dart' show VelvetException;
 import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
 import '../../util/priorities.dart';
@@ -23,7 +24,8 @@ int _open = 0;
 /// icons (details, date/time, priority, star) and Save. There is no deadline here. Pops
 /// with true once the task is added. A draft asks before it is discarded.
 /// With [pickList] the sheet also offers the lists; [list] is the first choice.
-/// [when] is the date it starts with.
+/// [when] is the date it starts with. A draft kept from when the app was left
+/// comes first, whatever was asked for, unless it is for a subtask.
 Future<bool> showAddTaskSheet(
   BuildContext context,
   ListKeyDto list, {
@@ -33,6 +35,14 @@ Future<bool> showAddTaskSheet(
   WhenDto? when,
 }) async {
   final top = parent == null ? 1 : 0;
+  final scope = VelvetScope.of(context);
+  final draft = parent == null ? scope.settings.addDraft : null;
+  if (draft != null) {
+    // Its list or its task may be gone by now.
+    if (scope.views.lists.any((l) => l.key == draft.list)) list = draft.list;
+    if (_taskExists(scope, draft.parent)) parent = draft.parent;
+    pickList = parent == null;
+  }
   _open += top;
   try {
     final added = await showModalBottomSheet<bool>(
@@ -46,11 +56,20 @@ Future<bool> showAddTaskSheet(
         starred: starred,
         pickList: pickList,
         when: when,
+        draft: draft,
       ),
     );
     return added ?? false;
   } finally {
     _open -= top;
+  }
+}
+
+bool _taskExists(VelvetScope scope, String? id) {
+  try {
+    return id != null && scope.engine.task(id) != null;
+  } on VelvetException {
+    return false;
   }
 }
 
@@ -76,6 +95,7 @@ class _AddSheet extends StatefulWidget {
     required this.starred,
     required this.pickList,
     this.when,
+    this.draft,
   });
 
   final ListKeyDto list;
@@ -84,26 +104,55 @@ class _AddSheet extends StatefulWidget {
   final bool pickList;
   final WhenDto? when;
 
+  /// What it is filled in with.
+  final NewTaskDto? draft;
+
   @override
   State<_AddSheet> createState() => _AddSheetState();
 }
 
-class _AddSheetState extends State<_AddSheet> {
-  final _title = TextEditingController();
-  final _details = TextEditingController();
+class _AddSheetState extends State<_AddSheet> with WidgetsBindingObserver {
+  late final _title = TextEditingController(text: widget.draft?.title);
+  late final _details = TextEditingController(text: widget.draft?.details);
   final _detailsFocus = FocusNode();
-  bool _showDetails = false;
-  late WhenDto? _when = widget.when;
-  RepeatRuleDto? _repeat;
-  int? _nag;
-  String? _priority;
-  late bool _starred = widget.starred;
+  late bool _showDetails = _details.text.isNotEmpty;
+  late WhenDto? _when = widget.draft == null ? widget.when : widget.draft!.when;
+  late RepeatRuleDto? _repeat = widget.draft?.repeat;
+  late int? _nag = widget.draft?.nag;
+  late String? _priority = widget.draft?.priority;
+  late bool _starred = widget.draft?.starred ?? widget.starred;
   late ListKeyDto _list = widget.list;
   bool _busy = false;
   String? _error;
 
+  /// Saved or discarded: nothing is kept any more while the sheet slides away.
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Android may stop the app while it is in the background.
+    if (_done ||
+        state != AppLifecycleState.paused &&
+            state != AppLifecycleState.inactive) {
+      return;
+    }
+    VelvetScope.of(context).settings.addDraft = _hasDraft ? _task() : null;
+  }
+
+  void _forgetDraft(VelvetScope scope) {
+    _done = true;
+    scope.settings.addDraft = null;
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _title.dispose();
     _details.dispose();
     _detailsFocus.dispose();
@@ -118,6 +167,19 @@ class _AddSheetState extends State<_AddSheet> {
       _when != widget.when ||
       _priority != null ||
       _starred != widget.starred;
+
+  NewTaskDto _task() => NewTaskDto(
+    list: _list,
+    parent: widget.parent,
+    title: _title.text.trim(),
+    details: _details.text.trim(),
+    when: _when,
+    starred: _starred,
+    priority: _priority,
+    repeat: _repeat,
+    nag: _nag,
+    tags: const [],
+  );
 
   void _openDetails() {
     setState(() => _showDetails = true);
@@ -183,20 +245,7 @@ class _AddSheetState extends State<_AddSheet> {
     });
     final out = await runCommand(
       scope,
-      CommandDto.addTask(
-        NewTaskDto(
-          list: _list,
-          parent: widget.parent,
-          title: _title.text.trim(),
-          details: _details.text.trim(),
-          when: _when,
-          starred: _starred,
-          priority: _priority,
-          repeat: _repeat,
-          nag: _nag,
-          tags: const [],
-        ),
-      ),
+      CommandDto.addTask(_task()),
       failed: (f) {
         if (mounted) {
           setState(() {
@@ -208,7 +257,9 @@ class _AddSheetState extends State<_AddSheet> {
         }
       },
     );
-    if (out != null && mounted) navigator.pop(true);
+    if (out == null) return;
+    _forgetDraft(scope);
+    if (mounted) navigator.pop(true);
   }
 
   Future<void> _confirmDiscard() async {
@@ -231,7 +282,9 @@ class _AddSheetState extends State<_AddSheet> {
         ],
       ),
     );
-    if (discard == true && mounted) Navigator.of(context).pop(false);
+    if (discard != true || !mounted) return;
+    _forgetDraft(VelvetScope.of(context));
+    Navigator.of(context).pop(false);
   }
 
   @override
@@ -244,7 +297,11 @@ class _AddSheetState extends State<_AddSheet> {
     return PopScope(
       canPop: !_hasDraft,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _confirmDiscard();
+        if (!didPop) {
+          _confirmDiscard();
+        } else if (!_hasDraft) {
+          _forgetDraft(scope);
+        }
       },
       child: Padding(
         padding: EdgeInsets.only(

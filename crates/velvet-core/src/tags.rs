@@ -4,6 +4,7 @@
 
 use crate::error::{Result, VelvetError};
 use crate::keys::{TAG_PREFIX, TAG_STARRED};
+use crate::search::fold;
 use std::cmp::Ordering;
 
 /// What a tag can't start with, besides a digit (TaskChampion's rule).
@@ -52,12 +53,10 @@ pub fn check_tag(name: &str) -> Result<String> {
     Ok(name.to_string())
 }
 
-/// Alphabetical, whatever the case; names that differ only in that have an
-/// order too.
+/// Alphabetical, whatever the case and accents; names that differ only in
+/// those have an order too.
 pub(crate) fn alphabetical(a: &str, b: &str) -> Ordering {
-    a.to_lowercase()
-        .cmp(&b.to_lowercase())
-        .then_with(|| a.cmp(b))
+    fold(a).cmp(&fold(b)).then_with(|| a.cmp(b))
 }
 
 /// Adds `new` to a task's `tags`. One that is there already is left alone,

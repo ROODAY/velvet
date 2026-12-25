@@ -609,12 +609,15 @@ async fn random_run(srv: &VelvetServer, seed_n: u64) -> (Vec<String>, Vec<String
                     ..Default::default()
                 };
                 let before = d.when(id);
-                d.store.update_task(id, patch).await.unwrap();
+                match d.store.update_task(id, patch).await {
+                    Ok(()) => log.push(format!("{i} every {interval} days")),
+                    // A one-off that was reopened after its series went on.
+                    Err(e) => assert_eq!(e.kind(), "invalid_input"),
+                }
                 // On a missed one this saves the date it shows.
                 if d.when(id) != before {
                     set.remove(&id);
                 }
-                log.push(format!("{i} every {interval} days"));
             }
             (11, Some(id)) if rng.below(4) == 0 => {
                 d.store.delete_task(id).await.unwrap();

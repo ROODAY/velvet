@@ -15,13 +15,14 @@ const MIB: usize = 1024 * 1024;
 const PASSWORD: &str = "correct horse";
 
 async fn login(server: &TestServer) -> reqwest::Response {
+    login_as(server, "nobody@example.com").await
+}
+
+async fn login_as(server: &TestServer, email: &str) -> reqwest::Response {
     reqwest::Client::new()
         .post(format!("{}/account/api/login", server.base))
         .header("Content-Type", "application/json")
-        .body(
-            json!({ "email": "nobody@example.com", "password": PASSWORD, "device_name": "x" })
-                .to_string(),
-        )
+        .body(json!({ "email": email, "password": PASSWORD, "device_name": "x" }).to_string())
         .send()
         .await
         .unwrap()
@@ -59,6 +60,18 @@ async fn hashing_waits_for_a_permit_then_answers_503() {
     assert_eq!(resp.headers()["retry-after"], "5");
     let body: serde_json::Value = serde_json::from_slice(&resp.bytes().await.unwrap()).unwrap();
     assert_eq!(body["error"], "busy");
+}
+
+/// So the limiter never keeps the text a caller sends as an address.
+#[tokio::test]
+async fn invalid_and_overlong_login_addresses_share_one_limit() {
+    let server = TestServer::start(|c| c.limits.rate_login_per_min = 3).await;
+    let long = format!("{}@example.com", "a".repeat(300));
+    for email in ["not an address", "another", &long] {
+        assert_eq!(login_as(&server, email).await.status(), 401, "{email}");
+    }
+    assert_eq!(login_as(&server, "a third").await.status(), 429);
+    assert_eq!(login(&server).await.status(), 401);
 }
 
 /// The host and path prefix of a session route's base URL.

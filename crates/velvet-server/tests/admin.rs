@@ -109,6 +109,16 @@ async fn create_user_gets_a_new_client_id_and_a_link() {
 }
 
 #[tokio::test]
+async fn create_user_refuses_an_overlong_address() {
+    let dir = TempDir::new().unwrap();
+    let long = format!("{}@example.com", "a".repeat(300));
+    let err = admin(dir.path(), |_| {}, &["create-user", &long])
+        .await
+        .unwrap_err();
+    assert!(err.contains("isn't an email address."), "{err}");
+}
+
+#[tokio::test]
 async fn create_user_refuses_removed_flags() {
     let dir = TempDir::new().unwrap();
     let id = Uuid::new_v4().to_string();

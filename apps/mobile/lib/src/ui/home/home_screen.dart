@@ -5,6 +5,7 @@ import '../../rust/api/types.dart';
 import '../../state/tab_id.dart';
 import '../lists/reorder_lists_sheet.dart';
 import '../scope.dart';
+import '../task/add_task_sheet.dart';
 import 'agenda_page.dart';
 import 'list_page.dart';
 import 'settings_button.dart';
@@ -51,6 +52,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _started = true;
     final settings = VelvetScope.of(context).settings;
     _startTab = settings.startList ?? settings.lastList;
+    // Android stopped the app with the add sheet open.
+    if (settings.addDraft != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || addTaskSheetOpen) return;
+        showAddTaskSheet(context, const ListKeyDto.myTasks());
+      });
+    }
   }
 
   /// Selects a tab ([_agendaTab], [_starredTab] or a list's key) and

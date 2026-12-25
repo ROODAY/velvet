@@ -4,6 +4,7 @@ use crate::current;
 use crate::error::{Result, VelvetError};
 use crate::index::Index;
 use crate::model::*;
+use crate::search::fold;
 use crate::successor::successor_id;
 use crate::tags::alphabetical;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
@@ -123,8 +124,7 @@ pub(crate) fn entries(index: &Index) -> Vec<Entry> {
         rank(a)
             .cmp(&rank(b))
             .then_with(|| a.order.cmp(&b.order))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| alphabetical(&a.name, &b.name))
     });
     v
 }
@@ -484,6 +484,14 @@ fn priority_order(a: &TaskRecord, b: &TaskRecord) -> Ordering {
     }
 }
 
+/// By title, whatever the case and accents. "e" goes before "é" when that is
+/// all that differs; titles that differ only in case are equal.
+fn title_order(a: &TaskRecord, b: &TaskRecord) -> Ordering {
+    fold(&a.title)
+        .cmp(&fold(&b.title))
+        .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+}
+
 /// The order of a list's top-level tasks in the list's sort `sort`.
 pub(crate) fn list_order(sort: SortMode, tz: Tz, a: &TaskRecord, b: &TaskRecord) -> Ordering {
     match sort {
@@ -506,11 +514,7 @@ pub(crate) fn list_order(sort: SortMode, tz: Tz, a: &TaskRecord, b: &TaskRecord)
             (None, None) => Ordering::Equal,
         }
         .then_with(|| my_order(a, b)),
-        SortMode::Title => a
-            .title
-            .to_lowercase()
-            .cmp(&b.title.to_lowercase())
-            .then_with(|| my_order(a, b)),
+        SortMode::Title => title_order(a, b).then_with(|| my_order(a, b)),
         SortMode::Priority => {
             priority_order(a, b).then_with(|| list_order(SortMode::Date, tz, a, b))
         }
@@ -667,7 +671,7 @@ pub fn starred(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> StarredVi
             SortMode::Date => by_date(a, b),
             SortMode::Priority => priority_order(a, b).then_with(|| by_date(a, b)),
             SortMode::Deadline => some_first(a.deadline, b.deadline),
-            SortMode::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+            SortMode::Title => title_order(a, b),
             SortMode::StarredRecently | SortMode::MyOrder => Ordering::Equal,
         }
         .then_with(|| recently(a, b))
@@ -1822,6 +1826,50 @@ mod tests {
         }
         idx.tasks.get_mut(&TaskId(u(5))).unwrap().status = TaskStatus::Deleted;
         assert_eq!(own_priorities(&idx), ["later", "Now", "someday"]);
+    }
+
+    /// Titles, tags, priorities and lists without an order. What differs only
+    /// in case keeps my order.
+    #[test]
+    fn accents_dont_count_in_alphabetical_order() {
+        let sorted = ["apple", "Apple", "Banana", "éclair", "Émile", "Zebra"];
+        // In my order: Zebra, Émile, apple, éclair, Banana, Apple.
+        let tasks = [5, 4, 0, 3, 2, 1].iter().enumerate().map(|(n, i)| {
+            let mut t = task(n as u128, sorted[*i], named("L"));
+            t.order = Some(format!("{n}"));
+            t.starred_at = Some(ts(10 - n as i64));
+            t.tags = vec![sorted[*i].into()];
+            t.priority = Some(sorted[*i].into());
+            t
+        });
+        let sort = MetaRecord {
+            starred_sort: SortMode::Title,
+            ..meta()
+        };
+        let mut idx = build(
+            tasks.collect(),
+            vec![sorted_list(SortMode::Title)],
+            Some(sort),
+        );
+        let v = list_view(&idx, &named("L"), td(), nn()).unwrap();
+        assert_eq!(titles(&v), sorted);
+        assert_eq!(starred_titles(&starred(&idx, td(), nn())), sorted);
+
+        // Here capitals go first.
+        let sorted = ["Apple", "apple", "Banana", "éclair", "Émile", "Zebra"];
+        let names: Vec<_> = tags(&idx).into_iter().map(|t| t.name).collect();
+        assert_eq!(names, sorted);
+        assert_eq!(own_priorities(&idx), sorted);
+
+        for (t, name) in idx.tasks.values_mut().zip(&sorted[1..]) {
+            t.list = named(name);
+        }
+        let lists: Vec<_> = lists(&idx, td(), nn())
+            .into_iter()
+            .map(|l| l.name)
+            .filter(|n| n != "My Tasks" && n != "L")
+            .collect();
+        assert_eq!(lists, sorted[1..]);
     }
 
     #[test]

@@ -20,8 +20,9 @@
 //! land on either id afterwards (`sync::api` re-checks under the id's shared
 //! lock). Writes to other accounts go on meanwhile.
 //!
-//! A purge that fails after the account has moved on (commit, abort, delete)
-//! is noted in `pending_purges` and retried by every sweep ([`purge_or_defer`]).
+//! Every sweep retries the purges noted in `pending_purges`. A commit notes the
+//! old id in its own transaction, before purging; abort and delete note an id
+//! when its purge fails ([`purge_or_defer`]).
 
 use std::sync::Arc;
 
@@ -196,7 +197,10 @@ pub(super) async fn commit(State(state): State<Arc<AppState>>, req: Request) -> 
     }
     let ids = session_ids(&state, account, caller.session.id, None).await?;
     let notice = Notice::prepare(&state, ids).await;
-    let committed = state.db.commit_rotation(account, caller.session.id).await?;
+    let committed = state
+        .db
+        .commit_rotation(account, caller.session.id, state.now_ms())
+        .await?;
     let Some((old, new)) = committed else {
         // Refused: no rotation, or the rotating session was revoked after
         // `current()` (revokes don't take the locks).
@@ -204,9 +208,12 @@ pub(super) async fn commit(State(state): State<Arc<AppState>>, req: Request) -> 
         return Err(conflict("no_rotation"));
     };
     notice.send(&state);
-    // The account has moved; a failed purge is retried by the sweeper, and
-    // the answer stays a success so the device moves too.
-    let _ = purge_or_defer(&state, old, "rotation").await;
+    // The account has moved, and the commit noted the old id for the sweeper:
+    // if the purge fails or the server stops here, a sweep does it. The answer
+    // stays a success so the device moves too.
+    if purge(&state, old).await.is_ok() {
+        let _ = state.db.remove_pending_purge(old).await;
+    }
     json(
         StatusCode::OK,
         json!({ "client_id": new, "key_format": KEY_FORMAT }),
