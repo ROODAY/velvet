@@ -145,8 +145,12 @@ mod tests {
 
     /// The all-day date shown on `today` for one stored as `stored`.
     fn day(iter: &str, stored: &str, today: &str) -> String {
+        day_in(New_York, iter, stored, today)
+    }
+
+    fn day_in(tz: Tz, iter: &str, stored: &str, today: &str) -> String {
         let t = repeat(iter, When::AllDay(date(stored)));
-        match &shown(&t, date(today), New_York).when {
+        match &shown(&t, date(today), tz).when {
             Some(When::AllDay(d)) => d.to_string(),
             other => panic!("{other:?}"),
         }
@@ -226,6 +230,24 @@ mod tests {
         ];
         for (iter, stored, today, want) in cases {
             assert_eq!(day(iter, stored, today), want, "{iter} {stored} {today}");
+        }
+    }
+
+    /// Days with no midnight (Cairo, spring) or with two (Havana, autumn).
+    #[test]
+    fn a_missed_repeat_shows_on_a_day_the_clocks_change_at_midnight() {
+        use chrono_tz::{Africa::Cairo, America::Havana};
+        // (zone, rule, stored, today: also the day shown)
+        let cases = [
+            (Cairo, "FREQ=DAILY", "2026-04-22", "2026-04-24"),
+            (Cairo, "FREQ=DAILY", "2026-04-24", "2026-04-25"),
+            (Cairo, "FREQ=WEEKLY", "2026-04-17", "2026-04-24"),
+            (Cairo, "FREQ=MONTHLY", "2026-03-24", "2026-04-24"),
+            (Havana, "FREQ=DAILY", "2026-10-30", "2026-11-01"),
+            (Havana, "FREQ=WEEKLY", "2026-10-25", "2026-11-01"),
+        ];
+        for (tz, iter, stored, today) in cases {
+            assert_eq!(day_in(tz, iter, stored, today), today, "{tz} {iter}");
         }
     }
 

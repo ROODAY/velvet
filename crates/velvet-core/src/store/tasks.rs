@@ -2562,6 +2562,57 @@ mod tests {
         assert_eq!(map_of(&mut s, succ).await["velvet_allday"], "2099-01-06");
     }
 
+    /// Days with no midnight, and two (Havana and the Azores, autumn).
+    #[tokio::test]
+    async fn no_day_is_left_out_when_the_clocks_change_at_midnight() {
+        let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        for (tz, change) in [
+            (chrono_tz::Africa::Cairo, date(2026, 4, 24)),
+            (chrono_tz::Asia::Beirut, date(2026, 3, 29)),
+            (chrono_tz::America::Santiago, date(2026, 9, 6)),
+            (chrono_tz::America::Havana, date(2026, 3, 8)),
+            (chrono_tz::America::Havana, date(2026, 11, 1)),
+            (chrono_tz::Atlantic::Azores, date(2026, 3, 29)),
+            (chrono_tz::Atlantic::Azores, date(2026, 10, 25)),
+        ] {
+            let on = |n: i64| change + chrono::Duration::days(n);
+            let noon = |n: i64| {
+                let noon = on(n).and_hms_opt(12, 0, 0).unwrap();
+                tz.from_local_datetime(&noon).unwrap().to_utc()
+            };
+            let mut s = mem_store(tz).await;
+            s.set_clock_offset(noon(-2) - Utc::now());
+            let mut id = s
+                .add_task(NewTask {
+                    when: Some(When::AllDay(on(-2))),
+                    ..repeating("daily")
+                })
+                .await
+                .unwrap();
+            for n in -2..3 {
+                s.set_clock_offset(noon(n) - Utc::now());
+                id = s.complete(id).await.unwrap().unwrap();
+                let next = Some(When::AllDay(on(n + 1)));
+                assert_eq!(stored_when(&s, id), next, "{tz} {change}");
+            }
+
+            s.set_clock_offset(noon(-7) - Utc::now());
+            let id = s
+                .add_task(NewTask {
+                    when: Some(When::AllDay(on(-7))),
+                    repeat: Some(RepeatRule {
+                        freq: Freq::Weekly,
+                        ..daily(RepeatEnd::Never)
+                    }),
+                    ..new("weekly")
+                })
+                .await
+                .unwrap();
+            let next = s.complete(id).await.unwrap().unwrap();
+            assert_eq!(stored_when(&s, next), Some(When::AllDay(change)), "{tz}");
+        }
+    }
+
     /// Velvet's "no deadline on a repeat" rule is for its own edits: a
     /// Taskwarrior repeat anchored on `due` takes date, rule and title edits.
     #[tokio::test]
