@@ -33,8 +33,9 @@ class SyncController extends ChangeNotifier {
   SyncStatus status;
   DateTime? lastSynced;
 
-  /// Set by a `history_mismatch` and kept while a later sync runs (its status flips to syncing for a moment), so the offer and
-  /// its confirmation stay up. Ended by any other outcome.
+  /// Set by a `history_mismatch` and kept while a later sync runs (its status
+  /// flips to syncing for a moment), so the offer and its
+  /// confirmation stay up. Ended by any other outcome.
   bool _mismatch = false;
 
   /// What the last attempt's adopted key added, and how a pending key
