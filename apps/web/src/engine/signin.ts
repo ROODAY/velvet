@@ -410,7 +410,7 @@ export function createSignIn(deps: SignInDeps) {
     return { step: "done", applied, leftOut, ...(putBack > 0 && { putBack }) };
   }
 
-  /** Rule 8: stores the sign-in, the session last; then deletes a stale 0.3.x key and settles a pending key. */
+  /** Rule 8: stores the sign-in, the session last; then settles a pending key. */
   async function store(p: Pending, joined: boolean) {
     // Cancelled while its join ran (cancel doesn't wait): its session is revoked, so nothing may be stored.
     if (pending !== p) throw coreError("invalid_input", CANCELLED);
@@ -471,14 +471,14 @@ export function createSignIn(deps: SignInDeps) {
       return start(srv, email.trim(), false, () => deps.login(srv, email.trim(), password, deps.deviceName), null, password);
     },
 
-    /** A pairing code. One the core refuses (a 0.3.x link among them) throws its error as it is. */
+    /** A pairing code. One the core refuses throws its error as it is. */
     async redeemCode(code: string): Promise<SignInStep> {
       const c = deps.parsePairCode(code);
       const srv = deps.normalizeServer(c.server);
       return start(srv, null, false, () => deps.redeem(srv, c.grant, deps.deviceName), c.key);
     },
 
-    /** At the key step: the entered key. A key the core refuses (a 0.3.x key among them) stays on the step, with its error. */
+    /** At the key step: the entered key. A key the core refuses stays on the step, with its error. */
     key(text: string): Promise<SignInStep> {
       return run(async (p) => {
         if (p.step?.step !== "key") throw new Stay(coreError("invalid_input", "no key is asked for"));

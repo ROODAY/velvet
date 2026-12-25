@@ -4,7 +4,7 @@
 import type { WaitingEdit } from "./waitingEdits";
 
 /** The account this device signs in to (never the token or the key). */
-/** `keyFormat` is always 2: a record with another (Velvet 0.4 and older kept 1 too) reads as no account. */
+/** `keyFormat` is always 2: a record with another reads as no account. */
 export type AccountRecord = { email: string; clientId: string; keyFormat: 2 };
 
 /** The core's `PendingKey` JSON: a key rotation's new key, kept until its commit's outcome is known. */

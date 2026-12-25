@@ -168,14 +168,6 @@ impl VelvetWasm {
         ))
     }
 
-    pub fn starred(&self, today_str: String, now_ms: f64) -> Res<String> {
-        to_json(&views::starred_view(
-            &self.engine.snapshot(),
-            today(&today_str)?,
-            instant(now_ms)?,
-        ))
-    }
-
     /// A `StarredView`: Starred's sort, and its tasks with their headings.
     #[wasm_bindgen(js_name = starredView)]
     pub fn starred_sorted(&self, today_str: String, now_ms: f64) -> Res<String> {
@@ -440,13 +432,6 @@ impl VelvetWasm {
     pub fn prune_shown(shown_json: String, now_ms: f64) -> Res<String> {
         let shown: std::collections::HashMap<String, i64> = parse("shown keys", &shown_json)?;
         to_json(&reminders::prune_shown(shown, instant(now_ms)?))
-    }
-
-    /// The key identifying one showing of a reminder.
-    #[wasm_bindgen(js_name = reminderKey)]
-    pub fn reminder_key(reminder_json: String) -> Res<String> {
-        let r: velvet_core::Reminder = parse("reminder", &reminder_json)?;
-        Ok(reminders::reminder_key(&r))
     }
 }
 

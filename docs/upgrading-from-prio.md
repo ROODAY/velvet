@@ -174,7 +174,8 @@ for example, gets "no server set".
 The web app is served from the same domain. At its first load in a browser it
 copies that browser's Prio data (tasks and sign-in) to Velvet's own names,
 checks the copy, and only then deletes the Prio copy. A browser that was
-signed in to Prio normally stays signed in.
+signed in to Prio normally stays signed in. Versions after 0.14.0 don't copy
+anything: they leave the Prio data where it is.
 
 If it shows the welcome screen instead, choose **Set up with a code** and use
 a setup code from another signed-in device (**Settings -> Account and devices
