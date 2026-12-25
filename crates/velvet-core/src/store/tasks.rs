@@ -419,6 +419,12 @@ impl<S: Storage> Store<S> {
         if repeat_patched && rec.parent.is_some() {
             return invalid("a subtask can't repeat");
         }
+        // Its next instance is used up, so it would be hidden (`views::superseded`).
+        if repeat_patched
+            && later_instances(&self.index, id).any(|l| l.status != TaskStatus::Deleted)
+        {
+            return invalid("this repeat has moved on. Add a new task to repeat it");
+        }
         if let Some(star) = p.starred {
             match (star, rec.starred_at) {
                 (true, None) => rec.starred_at = Some(self.now()),
@@ -2391,6 +2397,42 @@ mod tests {
         assert_eq!(status(&s, succ), TaskStatus::Completed);
         assert_eq!(status(&s, third), TaskStatus::Open);
         assert_eq!(open_instances(&s).len(), 2);
+    }
+
+    /// It would be hidden behind the later instances.
+    #[tokio::test]
+    async fn an_old_instance_cannot_repeat_again() {
+        let mut s = mem_store(TZ).await;
+        let again = |repeat| TaskPatch {
+            title: Some("renamed".into()),
+            repeat: Some(repeat),
+            ..Default::default()
+        };
+        let rule = Some(daily(RepeatEnd::Never));
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        let third = s.complete(succ).await.unwrap().unwrap();
+        s.uncomplete(id).await.unwrap();
+        let before = map_of(&mut s, id).await;
+        let refused = s.update_task(id, again(rule.clone())).await;
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "this repeat has moved on. Add a new task to repeat it"
+        );
+        assert_eq!(map_of(&mut s, id).await, before);
+        let view = views::list_view(s.index(), &ListKey::MyTasks, s.today(), s.now()).unwrap();
+        let shown: Vec<_> = view.open.iter().map(|n| n.task.id).collect();
+        assert!(shown.contains(&id) && shown.contains(&third));
+        s.update_task(id, again(None)).await.unwrap();
+
+        // The last instance can: with no next one yet, or a deleted one.
+        s.update_task(third, again(None)).await.unwrap();
+        s.update_task(third, again(rule.clone())).await.unwrap();
+        let next = s.complete(third).await.unwrap().unwrap();
+        s.uncomplete(third).await.unwrap();
+        s.update_task(third, again(None)).await.unwrap();
+        s.update_task(third, again(rule)).await.unwrap();
+        assert_eq!(s.complete(third).await.unwrap(), Some(next));
     }
 
     /// What merging one device's un-complete with another's complete can leave.
