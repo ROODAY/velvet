@@ -1,4 +1,3 @@
-import { migrateStorageKey } from "../lib/migrateKey";
 import { useCallback, useSyncExternalStore } from "react";
 
 export type Prefs = {
@@ -45,7 +44,6 @@ function sanitize(value: unknown): Prefs {
 }
 
 function read(): Prefs {
-  migrateStorageKey(PREFS_KEY, "prio.prefs");
   if (memory) return memory;
   let raw: string | null = null;
   try {

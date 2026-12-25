@@ -47,7 +47,6 @@ import { createLiveStream } from "./liveStream";
 import { type StartupSync, createStartupSync } from "./startupSync";
 import { type PairCode, type Signed as NewSession, createSignIn } from "./signin";
 import { createWaitingEdits } from "./waitingEdits";
-import { migrateLegacyDatabases } from "./legacyDb";
 import { currentTz, msUntilMidnight, setTzOverride, todayIn, tzTracker } from "./time";
 
 const DB_NAME = "velvet";
@@ -768,8 +767,6 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   // Resolves once the engine is set up; rejects if setup fails.
   const ready: Promise<void> = (async () => {
     await init();
-    // Before the engine or the settings open anything: the databases of the old name move to Velvet's (legacyDb.ts).
-    await migrateLegacyDatabases().catch((e: unknown) => console.warn("velvet worker: the old databases were not moved", e));
     const startTz = currentTz();
     velvet = await VelvetWasm.open(DB_NAME, startTz);
     await edits.replay().catch((e: unknown) => console.error("velvet worker: couldn't read the waiting edits", e));
