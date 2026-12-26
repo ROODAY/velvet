@@ -17,6 +17,9 @@ RUN rustup target add wasm32-unknown-unknown \
 # Same compiler overrides as the CI wasm and web jobs.
 ENV CC_wasm32_unknown_unknown=clang \
     AR_wasm32_unknown_unknown=llvm-ar
+# The wasm without its debug names, so the download is smaller. Set here, not in Cargo.toml: the server's and the
+# CLI's crash traces stay readable.
+ENV CARGO_PROFILE_RELEASE_STRIP=true
 
 WORKDIR /src
 # Workspace manifest members: velvet-core, velvet-cli, velvet-wasm, velvet-strength, velvet-server and the mobile bridge crate.

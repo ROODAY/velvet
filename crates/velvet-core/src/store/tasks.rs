@@ -6,8 +6,8 @@ use super::undo::Step;
 use crate::current;
 use crate::error::{Result, VelvetError};
 use crate::keys::{
-    DEP_PREFIX, DEPENDS, ITER, ITER_TYPE, NAG_MAX, NAG_MIN, SCHEDULED, SERIES_END, START, STATUS,
-    STATUS_ITERATIVE, encode_when, valid_nag,
+    ALLDAY, DEP_PREFIX, DEPENDS, ITER, ITER_TYPE, NAG_MAX, NAG_MIN, SCHEDULED, SERIES_END, START,
+    STATUS, STATUS_ITERATIVE, encode_when, valid_nag,
 };
 use crate::model::*;
 use crate::order::key_between;
@@ -206,6 +206,9 @@ impl<S: Storage> Store<S> {
         let mut map: HashMap<String, String> =
             data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         move_dates(&mut map, days, self.tz);
+        if data.has(ALLDAY) && !map.contains_key(ALLDAY) {
+            data.update(ALLDAY, None, ops);
+        }
         for (k, v) in map {
             if data.get(&k) != Some(v.as_str()) {
                 data.update(k, Some(v), ops);
@@ -1597,6 +1600,30 @@ mod tests {
             s.index().task(c).unwrap().order,
             before.task(c).unwrap().order
         );
+    }
+
+    #[tokio::test]
+    async fn adding_to_a_list_with_a_long_key_changes_no_other_task() {
+        let mut s = mem_store(TZ).await;
+        let old = s.add_task(new("old")).await.unwrap();
+        // What earlier versions gave the 1,000th task added at the top.
+        let long = format!("{}1", "0".repeat(200));
+        let prev = s.live_task(old).unwrap();
+        let mut rec = prev.clone();
+        rec.order = Some(long.clone());
+        let mut ops = s.begin();
+        s.put(&mut ops, &prev, &rec).await.unwrap();
+        s.commit(ops).await.unwrap();
+        let before = s.index().task(old).unwrap().clone();
+        let mut newest = old;
+        for n in 0..50 {
+            newest = s.add_task(new(&format!("t{n}"))).await.unwrap();
+        }
+        assert_eq!(*s.index().task(old).unwrap(), before);
+        let titles = open_titles(&s, &ListKey::MyTasks);
+        assert_eq!((titles[0].as_str(), titles[50].as_str()), ("t49", "old"));
+        let key = s.index().task(newest).unwrap().order.clone().unwrap();
+        assert!(key.len() <= long.len() + 3, "{key}");
     }
 
     #[tokio::test]

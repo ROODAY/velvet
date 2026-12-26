@@ -17,6 +17,9 @@ class CompletedSection extends StatefulWidget {
 class _CompletedSectionState extends State<CompletedSection> {
   bool _open = false;
 
+  /// How many rows are built: all at once would stall a long history.
+  int _shown = 100;
+
   @override
   Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
@@ -52,7 +55,14 @@ class _CompletedSectionState extends State<CompletedSection> {
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: Column(
-                children: [for (final t in widget.tasks) TaskRow(t)],
+                children: [
+                  for (final t in widget.tasks.take(_shown)) TaskRow(t),
+                  if (widget.tasks.length > _shown)
+                    TextButton(
+                      onPressed: () => setState(() => _shown += 200),
+                      child: const Text('Show more'),
+                    ),
+                ],
               ),
             ),
         ],

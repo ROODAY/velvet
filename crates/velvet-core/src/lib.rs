@@ -27,6 +27,7 @@ pub mod successor;
 pub mod sync;
 pub mod tags;
 pub mod taskwarrior;
+mod timed;
 #[cfg(feature = "ts")]
 pub mod ts;
 pub mod tw_json;
