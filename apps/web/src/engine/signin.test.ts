@@ -303,7 +303,7 @@ describe("sign-in", () => {
     await f.signIn.key(KEY);
     expect(await f.signIn.continue("Rejoin")).toEqual({ step: "question", recommendRejoin: false, rejoin: false });
     await expect(f.signIn.continue("Rejoin")).rejects.toThrow();
-    expect(await f.signIn.continue("KeepLocal")).toEqual({ step: "done", applied: 0, leftOut: 0 });
+    expect(await f.signIn.continue("Merge")).toEqual({ step: "done", applied: 0, leftOut: 0 });
   });
 
   it("a join that needs a mode asks (rejoin only for a device that synced before)", async () => {

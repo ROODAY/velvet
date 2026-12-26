@@ -13,6 +13,7 @@ use taskchampion::server::{
     AddVersionResult, GetVersionResult, HistorySegment, Server, Snapshot, SnapshotUrgency,
     VersionId,
 };
+use taskchampion::storage::Storage;
 use taskchampion::storage::inmemory::InMemoryStorage;
 use taskchampion::{Error, Operation, Operations};
 use uuid::Uuid;
@@ -22,57 +23,57 @@ type Mem = Store<InMemoryStorage>;
 
 /// What an account's server holds; a clone is a backup.
 #[derive(Default, Clone)]
-struct Held {
+pub(super) struct Held {
     /// Its client id, which a new key changes.
-    account: Uuid,
-    versions: Vec<(VersionId, VersionId, HistorySegment)>,
-    snapshot: Option<(VersionId, Snapshot)>,
+    pub(super) account: Uuid,
+    pub(super) versions: Vec<(VersionId, VersionId, HistorySegment)>,
+    pub(super) snapshot: Option<(VersionId, Snapshot)>,
 }
 
 #[derive(Default)]
-struct State {
-    held: Held,
+pub(super) struct State {
+    pub(super) held: Held,
     /// Whether it asks for and keeps snapshots.
     snapshots: bool,
     /// Uploads fail once this many more versions were taken, as when the
     /// device is stopped there.
-    dies_after: Option<usize>,
+    pub(super) dies_after: Option<usize>,
     /// Takes the version it dies at all the same.
-    loses_answer: bool,
+    pub(super) loses_answer: bool,
     /// What it holds from the next upload on: another device was faster.
-    meanwhile: Option<Held>,
+    pub(super) meanwhile: Option<Held>,
     /// Reads fail once this many more were answered.
-    unread_after: Option<usize>,
+    pub(super) unread_after: Option<usize>,
     requests: usize,
 }
 
 /// Behaves as Velvet's server does for one account.
 #[derive(Clone, Default)]
-struct Cloud(Rc<RefCell<State>>);
+pub(super) struct Cloud(pub(super) Rc<RefCell<State>>);
 
 impl Cloud {
-    fn new(snapshots: bool) -> Cloud {
+    pub(super) fn new(snapshots: bool) -> Cloud {
         let cloud = Cloud::default();
         cloud.0.borrow_mut().snapshots = snapshots;
         cloud
     }
-    fn backup(&self) -> Held {
+    pub(super) fn backup(&self) -> Held {
         self.0.borrow().held.clone()
     }
-    fn restore(&self, backup: Held) {
+    pub(super) fn restore(&self, backup: Held) {
         self.0.borrow_mut().held = backup;
     }
-    fn empty(&self) {
+    pub(super) fn empty(&self) {
         let account = self.0.borrow().held.account;
         self.restore(Held {
             account,
             ..Default::default()
         });
     }
-    fn server(&self) -> Box<dyn Server> {
+    pub(super) fn server(&self) -> Box<dyn Server> {
         crate::sync::guarded(Box::new(self.clone()))
     }
-    fn dies_after(&self, versions: Option<usize>) {
+    pub(super) fn dies_after(&self, versions: Option<usize>) {
         self.0.borrow_mut().dies_after = versions;
     }
 }
@@ -160,7 +161,7 @@ impl Server for Cloud {
     }
 }
 
-fn task(title: &str, list: &ListKey) -> NewTask {
+pub(super) fn task(title: &str, list: &ListKey) -> NewTask {
     NewTask {
         list: list.clone(),
         parent: None,
@@ -176,7 +177,7 @@ fn task(title: &str, list: &ListKey) -> NewTask {
     }
 }
 
-fn title(t: &str) -> TaskPatch {
+pub(super) fn title(t: &str) -> TaskPatch {
     TaskPatch {
         title: Some(t.into()),
         ..Default::default()
@@ -248,14 +249,16 @@ async fn sync_in_turn(a: &mut Mem, b: &mut Mem, a_first: bool, cloud: &Cloud) {
 }
 
 /// Every record with every property.
-async fn records(s: &mut Mem) -> BTreeMap<Uuid, BTreeMap<String, String>> {
+pub(super) async fn records<S: Storage>(
+    s: &mut Store<S>,
+) -> BTreeMap<Uuid, BTreeMap<String, String>> {
     let all = s.export_all().await.unwrap();
     all.into_iter()
         .map(|(u, p)| (u, p.into_iter().collect()))
         .collect()
 }
 
-fn titles(s: &Mem) -> Vec<String> {
+pub(super) fn titles<S: Storage>(s: &Store<S>) -> Vec<String> {
     let mut t: Vec<String> = s
         .index()
         .tasks
@@ -294,7 +297,7 @@ async fn assert_same(devices: &mut [&mut Mem], cloud: &Cloud) {
     }
 }
 
-fn id_of(s: &Mem, title: &str) -> TaskId {
+pub(super) fn id_of<S: Storage>(s: &Store<S>, title: &str) -> TaskId {
     let found = s.index().tasks.values().find(|t| t.title == title);
     found.unwrap_or_else(|| panic!("no {title}")).id
 }

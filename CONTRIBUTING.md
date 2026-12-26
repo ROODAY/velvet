@@ -53,7 +53,7 @@ Prerequisites: Rust (the pinned toolchain installs itself), `wasm-pack`, Node (t
 
    Open the printed URL. `build` runs `wasm-pack` first, so it needs the clang setup.
 3. Create an account in the web app (the server field defaults to `<origin>/sync`). To add the CLI to it: Settings → Account and devices → Set up another device shows a setup code; run `velvet join '<code>'`, then `velvet sync`. Or sign the CLI in with `velvet login --server <origin>/sync --email <email>` and the account's 24 words.
-   - `velvet join <code>` and `velvet login` ask how to combine tasks when both the account and the device have some (`--rejoin`, `--merge`, `--keep-local` or `--keep-server`). `--keep-local` replaces the account's tasks (and your other devices') with this device's; `--keep-server` discards this device's tasks.
+   - `velvet join <code>` and `velvet login` ask how to combine tasks when both the account and the device have some (`--rejoin`, `--merge` or `--keep-server`). `--keep-server` discards this device's tasks.
 
 Tests, from `apps/web`:
 

@@ -140,7 +140,7 @@ CLI. There is no password or key to type. On a device that is already signed
 in, `velvet pair` shows a code.
 
 If a device already has tasks, it asks before mixing them with the account's.
-On the CLI, `--merge`, `--keep-local` and `--keep-server` choose an answer.
+On the CLI, `--merge` and `--keep-server` choose an answer.
 
 ## Access logs
 

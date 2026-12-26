@@ -5,9 +5,7 @@
 use crate::error::{Result, VelvetError};
 use crate::index::Index;
 use crate::join::{JoinCheck, JoinMode, RemoteSummary};
-use crate::model::{
-    ImportReport, ListKey, MetaRecord, MoveTo, NewTask, SortMode, TaskId, TaskPatch,
-};
+use crate::model::{ImportReport, ListKey, MoveTo, NewTask, SortMode, TaskId, TaskPatch};
 use crate::store::journal::Slot as Journal;
 use crate::store::{Store, has_data};
 use crate::sync::{SyncConfig, SyncOutcome};
@@ -141,19 +139,6 @@ impl EngineConfig {
     }
 }
 
-/// The phases of a storage wipe. The wipe must stay undoable until the
-/// rebuilt store is known to be good.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WipeStep {
-    /// Make the stored data unreachable (move it aside, or clear it).
-    Begin,
-    /// The rebuild succeeded: drop anything kept for recovery.
-    Commit,
-    /// The rebuild failed: undo `Begin` if the storage can. Returns whether
-    /// the previous data is back (storage that cannot, returns `false`).
-    Rollback,
-}
-
 enum Msg {
     Exec(Command, oneshot::Sender<Result<CommandOutput>>),
     /// An add with the caller's id (see [`Engine::add_task_as`]).
@@ -161,12 +146,8 @@ enum Msg {
     /// With `true`, of the account last synced with ([`Engine::sync_own`]).
     Sync(SyncConfig, bool, oneshot::Sender<Result<SyncOutcome>>),
     SetTz(Tz, oneshot::Sender<Result<()>>),
-    /// Destroys the storage and starts over. With `keep_data` the records are
-    /// re-imported as new, unsynced operations.
-    Wipe {
-        keep_data: bool,
-        reply: oneshot::Sender<Result<()>>,
-    },
+    /// [`Engine::clear`].
+    Clear(oneshot::Sender<Result<()>>),
     /// [`Engine::upload_to_server`].
     Upload(SyncConfig, oneshot::Sender<Result<SyncOutcome>>),
     /// Probes the key and counts both sides (see [`Engine::check_join`]).
@@ -363,26 +344,14 @@ impl Engine {
         rx.await.map_err(|_| stopped())?
     }
 
-    /// Destroys the storage and reopens it empty, keeping the time zone: this
-    /// device holds nothing afterwards, unsynced changes included. If the
-    /// wipe fails, the old store stays open and the error is returned. Always
-    /// publishes when the wipe succeeds.
+    /// Deletes the stored data and starts over empty, keeping the time zone: this
+    /// device holds nothing afterwards, unsynced changes included. If the data
+    /// can't be deleted, the old store stays open and the error is returned.
+    /// Always publishes when it succeeds.
     pub async fn clear(&self) -> Result<()> {
-        self.wipe(false).await
-    }
-
-    /// Destroys the storage and reopens it empty, keeping the time zone.
-    /// With `keep_data` every record is re-imported as new unsynced
-    /// operations (undo history is lost); without, it is [`Engine::clear`].
-    /// If the wipe fails, the old store stays open and the error is
-    /// returned. Always publishes on success.
-    async fn wipe(&self, keep_data: bool) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx
-            .unbounded_send(Msg::Wipe {
-                keep_data,
-                reply: tx,
-            })
+            .unbounded_send(Msg::Clear(tx))
             .map_err(|_| stopped())?;
         rx.await.map_err(|_| stopped())?
     }
@@ -409,8 +378,8 @@ impl Engine {
     /// always discards this device's data. On a retry pass the same
     /// `mode` and `last_client_id` as the first call. The caller stores
     /// `last_client_id` (this key's client id) after this succeeds; the core
-    /// keeps nothing. A failure leaves this device's data intact, and
-    /// repeating the join converges.
+    /// keeps nothing. After a failure this device still has its data, its
+    /// unsynced changes and its old account, and repeating the join converges.
     ///
     /// With `last_client_id == Some(cfg.client_id)` (the same account) and no
     /// `mode` this is a plain sync. With a mode, for a server whose history
@@ -481,7 +450,7 @@ impl Engine {
             cfg.tz,
             || async { Ok(taskchampion::storage::inmemory::InMemoryStorage::new()) },
             // Memory is replaced by the factory alone.
-            |_| async { Ok(false) },
+            || async { Ok(()) },
             Journal::Memory,
         )
         .await
@@ -490,10 +459,8 @@ impl Engine {
     /// Engine over SQLite storage in `dir`, owned by a dedicated thread.
     #[cfg(feature = "native")]
     pub async fn open_sqlite(dir: std::path::PathBuf, cfg: EngineConfig) -> Result<Engine> {
-        let wipe_dir = dir.clone();
+        let clear_dir = dir.clone();
         let journal = Journal::File(dir.join(JOURNAL_FILE));
-        // A crash in the middle of a wipe leaves backups behind: settle them
-        // before opening.
         recover_sqlite_backups(&dir);
         Self::start(
             cfg.tz,
@@ -511,7 +478,7 @@ impl Engine {
                     .await?)
                 }
             },
-            move |step| sqlite_wipe(wipe_dir.clone(), step),
+            move || delete_sqlite(clear_dir.clone()),
             journal,
         )
         .await
@@ -521,9 +488,8 @@ impl Engine {
     #[cfg(target_arch = "wasm32")]
     pub async fn open_indexeddb(db_name: &str, cfg: EngineConfig) -> Result<Engine> {
         let name = db_name.to_string();
-        let wipe_name = name.clone();
+        let clear_name = name.clone();
         let journal = Journal::Idb(format!("{name}-sync-journal"));
-        // A wipe that never finished left a backup: put it back first.
         idb_wipe::recover(&name).await?;
         Self::start(
             cfg.tz,
@@ -531,15 +497,9 @@ impl Engine {
                 let name = name.clone();
                 async move { Ok(taskchampion::IndexedDbStorage::new(name).await?) }
             },
-            move |step| {
-                let name = wipe_name.clone();
-                async move {
-                    match step {
-                        WipeStep::Begin => idb_wipe::begin(&name).await.map(|()| false),
-                        WipeStep::Commit => idb_wipe::commit(&name).await.map(|()| false),
-                        WipeStep::Rollback => idb_wipe::rollback(&name).await.map(|()| true),
-                    }
-                }
+            move || {
+                let name = clear_name.clone();
+                async move { idb_wipe::clear(&name).await }
             },
             journal,
         )
@@ -549,23 +509,28 @@ impl Engine {
     /// Spawns the owner, which creates the storage and store itself (they
     /// need not be `Send`), and waits until opening succeeded or failed.
     ///
-    /// `make` opens the storage and may be called again after a wipe; `wipe`
-    /// destroys the stored data while no store is open on it (it does nothing
-    /// for storage that `make` creates empty each time).
-    async fn start<S, F, Fut, W, WFut>(tz: Tz, make: F, wipe: W, journal: Journal) -> Result<Engine>
+    /// `make` opens the storage and is called again after `clear`, which deletes
+    /// the stored data while no store is open on it (it does nothing for storage
+    /// that `make` creates empty each time), or changes nothing if it fails.
+    async fn start<S, F, Fut, C, CFut>(
+        tz: Tz,
+        make: F,
+        clear: C,
+        journal: Journal,
+    ) -> Result<Engine>
     where
         S: Storage + 'static,
         F: Fn() -> Fut + MaybeSend + 'static,
         Fut: Future<Output = Result<S>> + 'static,
-        W: Fn(WipeStep) -> WFut + MaybeSend + 'static,
-        WFut: Future<Output = Result<bool>> + 'static,
+        C: Fn() -> CFut + MaybeSend + 'static,
+        CFut: Future<Output = Result<()>> + 'static,
     {
         let (tx, rx) = mpsc::unbounded();
         let (ready_tx, ready_rx) = oneshot::channel::<Result<Arc<Shared>>>();
         #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(run_owner(make, wipe, journal, tz, rx, ready_tx));
+        wasm_bindgen_futures::spawn_local(run_owner(make, clear, journal, tz, rx, ready_tx));
         #[cfg(not(target_arch = "wasm32"))]
-        let thread = spawn_thread(move || run_owner(make, wipe, journal, tz, rx, ready_tx))?;
+        let thread = spawn_thread(move || run_owner(make, clear, journal, tz, rx, ready_tx))?;
         let shared = ready_rx.await.map_err(|_| stopped())??;
         #[cfg(all(test, feature = "native"))]
         {
@@ -628,10 +593,9 @@ fn spawn_thread<Fut: Future<Output = ()>>(
 }
 
 /// Opens the store, reports the outcome, then serves messages.
-#[allow(clippy::too_many_arguments)] // the owner's storage, and what it answers to
-async fn run_owner<S, F, Fut, W, WFut>(
+async fn run_owner<S, F, Fut, C, CFut>(
     make: F,
-    wipe: W,
+    clear: C,
     journal: Journal,
     tz: Tz,
     rx: mpsc::UnboundedReceiver<Msg>,
@@ -640,8 +604,8 @@ async fn run_owner<S, F, Fut, W, WFut>(
     S: Storage,
     F: Fn() -> Fut,
     Fut: Future<Output = Result<S>>,
-    W: Fn(WipeStep) -> WFut,
-    WFut: Future<Output = Result<bool>>,
+    C: Fn() -> CFut,
+    CFut: Future<Output = Result<()>>,
 {
     let store = match make().await {
         Ok(storage) => Store::open_readable(storage, tz).await,
@@ -649,10 +613,10 @@ async fn run_owner<S, F, Fut, W, WFut>(
     };
     match store {
         Ok(mut store) => {
-            store.keep_journal(journal, false).await;
+            store.keep_journal(journal).await;
             let shared = Arc::new(Shared::new(store.index_arc()));
             let _ = ready_tx.send(Ok(shared.clone()));
-            owner_loop(store, rx, shared, &make, &wipe).await;
+            owner_loop(store, rx, shared, &make, &clear).await;
         }
         Err(e) => {
             let _ = ready_tx.send(Err(e));
@@ -661,18 +625,18 @@ async fn run_owner<S, F, Fut, W, WFut>(
 }
 
 /// Handles messages in arrival order until every `Engine` handle is gone.
-async fn owner_loop<S, F, Fut, W, WFut>(
+async fn owner_loop<S, F, Fut, C, CFut>(
     mut store: Store<S>,
     rx: mpsc::UnboundedReceiver<Msg>,
     shared: Arc<Shared>,
     make: &F,
-    wipe: &W,
+    clear: &C,
 ) where
     S: Storage,
     F: Fn() -> Fut,
     Fut: Future<Output = Result<S>>,
-    W: Fn(WipeStep) -> WFut,
-    WFut: Future<Output = Result<bool>>,
+    C: Fn() -> CFut,
+    CFut: Future<Output = Result<()>>,
 {
     use futures::{FutureExt, StreamExt};
     let mut rx = rx.peekable();
@@ -698,7 +662,7 @@ async fn owner_loop<S, F, Fut, W, WFut>(
             return;
         };
         match msg {
-            // Data from a newer Velvet is read, never synced or rebuilt.
+            // Data from a newer Velvet is read, never synced.
             Msg::Sync(_, _, reply) | Msg::Upload(_, reply) if store.needs_update() => {
                 let _ = reply.send(Err(VelvetError::UpdateRequired));
             }
@@ -769,26 +733,16 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                 fail,
                 reply,
             } => {
-                let (reopened, out) = if mode == Some(JoinMode::Rejoin) {
-                    let out = rejoin_store(&mut store, &cfg, last).await;
-                    (Some(store), out)
-                } else {
-                    join_store(store, &cfg, last, mode, fail, make, wipe).await
+                let out = match mode {
+                    Some(JoinMode::Rejoin) => rejoin_store(&mut store, &cfg, last).await,
+                    _ => join_store(&mut store, &cfg, last, mode, fail).await,
                 };
-                match reopened {
-                    Some(s) => store = s,
-                    None => {
-                        let _ = reply.send(out);
-                        return;
-                    }
-                }
                 store.release_connection();
                 publish(&store, false);
                 let _ = reply.send(out);
             }
-            Msg::Wipe { keep_data, reply } => {
-                let (reopened, out) = wipe_store(store, keep_data, make, wipe, Body::None).await;
-                let wiped = out.is_ok();
+            Msg::Clear(reply) => {
+                let (reopened, out) = clear_store(store, make, clear).await;
                 match reopened {
                     Some(s) => store = s,
                     None => {
@@ -798,7 +752,7 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                         return;
                     }
                 }
-                publish(&store, wiped);
+                publish(&store, out.is_ok());
                 let _ = reply.send(out);
             }
         }
@@ -840,29 +794,17 @@ fn inject(fail: Option<&'static str>, at: &str) -> Result<()> {
     }
 }
 
-/// The join (design 5.3). Probes again, so a retry works from the server's
-/// current state. Returns the store to keep using (`None`: nothing could be
-/// reopened after a failed wipe).
+/// The join. Probes again, so a retry works from the server's current state.
 ///
 /// Retries: callers pass the same `mode` and `last` again. A mode that is not
 /// needed (no question) is ignored, except `KeepRemote`.
-#[allow(clippy::too_many_arguments)] // the join's inputs plus the owner's storage hooks
-async fn join_store<S, F, Fut, W, WFut>(
-    mut store: Store<S>,
+async fn join_store<S: Storage>(
+    store: &mut Store<S>,
     cfg: &SyncConfig,
     last: Option<Uuid>,
     mode: Option<JoinMode>,
     fail: Option<&'static str>,
-    make: &F,
-    wipe: &W,
-) -> (Option<Store<S>>, Result<SyncOutcome>)
-where
-    S: Storage,
-    F: Fn() -> Fut,
-    Fut: Future<Output = Result<S>>,
-    W: Fn(WipeStep) -> WFut,
-    WFut: Future<Output = Result<bool>>,
-{
+) -> Result<SyncOutcome> {
     let before = store.index_arc();
     // Same account: the replica already belongs to it, so this is a sync
     // ([`Engine::sync_own`]),
@@ -870,219 +812,75 @@ where
     // history is not this replica's: then the mode runs as for another
     // account).
     if last == Some(cfg.client_id) && mode.is_none() {
-        let out = store.sync_own(cfg).await;
-        return (Some(store), out);
+        return store.sync_own(cfg).await;
     }
-    let remote: RemoteSummary = match store.probe_remote(cfg).await {
-        Ok(r) => r,
-        Err(e) => return (Some(store), Err(e)),
-    };
+    let remote = store.probe_remote(cfg).await?;
     if mode.is_none() {
-        match is_own(&mut store, cfg, last, &remote).await {
-            Ok(false) => {}
-            Ok(true) => {
-                let out = store.sync_own(cfg).await;
-                return (Some(store), out);
-            }
-            Err(e) => return (Some(store), Err(e)),
+        if is_own(store, cfg, last, &remote).await? {
+            return store.sync_own(cfg).await;
         }
-        match store.began_upload(cfg).await {
-            Ok(false) => {}
-            Ok(true) => {
-                let out = store.upload(cfg).await;
-                return (Some(store), out);
-            }
-            Err(e) => return (Some(store), Err(e)),
+        if store.began_upload(cfg).await? {
+            return store.upload(cfg).await;
         }
     }
-    // Its settings would be written here as schema 2, which no longer opens.
-    if remote.meta.as_ref().is_some_and(|m| m.schema == 2) {
-        return (Some(store), Err(crate::store::schema_2_data()));
+    match remote.meta.as_ref().map(|m| m.schema) {
+        Some(s) if s > crate::keys::SCHEMA_VERSION => return Err(VelvetError::UpdateRequired),
+        // It wouldn't open here.
+        Some(2) => return Err(crate::store::schema_2_data()),
+        _ => {}
     }
-    let own_has = match store.own_records(&remote.record_uuids).await {
-        Ok(own) => has_data(&own),
-        Err(e) => return (Some(store), Err(e)),
-    };
+    let own_has = has_data(&store.own_records(&remote.record_uuids).await?);
     let empty = remote.record_uuids.is_empty() && remote.meta.is_none();
     if empty || (own_has && !remote.has_data) {
-        let mut out = store.upload(cfg).await;
+        let mut out = store.upload(cfg).await?;
         // The account's settings win, as below.
-        if let (Ok(uploaded), Some(meta)) = (&mut out, &remote.meta) {
-            let settled = match store.write_meta(meta).await {
-                Ok(()) => store.sync(cfg).await,
-                Err(e) => Err(e),
-            };
-            match settled {
-                Ok(_) => uploaded.changed = *store.index_arc() != *before,
-                Err(e) => out = Err(e),
-            }
+        if let Some(meta) = &remote.meta {
+            store.write_meta(meta).await?;
+            store.sync(cfg).await?;
+            out.changed = *store.index_arc() != *before;
         }
-        return (Some(store), out);
+        return Ok(out);
     }
-    // The question is only asked when both sides have data; otherwise there
-    // is nothing to choose and `mode` is ignored. Except for keep-remote: what
-    // is here may be older copies of the server's tasks with unsent edits,
-    // which would upload.
-    let keep_remote = mode == Some(JoinMode::KeepRemote) && remote.has_data;
-    let mode = if keep_remote {
-        Some(JoinMode::KeepRemote)
-    } else if remote.has_data && own_has {
-        match mode {
-            Some(m) => Some(m),
-            None => {
-                return (
-                    Some(store),
-                    Err(VelvetError::InvalidInput(CHOOSE_JOIN.into())),
-                );
-            }
-        }
-    } else {
-        None
-    };
     let changed = |store: &Store<S>| SyncOutcome {
         changed: *store.index_arc() != *before,
         sent: false,
         put_back: 0,
         left_out: 0,
     };
-
-    // Keep-local runs entirely inside a storage-wipe transaction: nothing of
-    // this device reaches the server until the very end, and any failure
-    // puts the original replica back, so a retry is a clean keep-local.
-    if mode == Some(JoinMode::KeepLocal) {
-        let meta = store.index().meta.clone();
-        let body = Body::KeepLocal {
-            cfg,
-            meta: &meta,
-            fail,
-        };
-        let (reopened, out) = wipe_store(store, true, make, wipe, body).await;
-        return match reopened {
-            Some(s) => {
-                let out = out.map(|()| changed(&s));
-                (Some(s), out)
-            }
-            None => (
-                None,
-                out.map(|()| SyncOutcome {
-                    changed: true,
-                    sent: false,
-                    put_back: 0,
-                    left_out: 0,
-                }),
-            ),
-        };
+    // The question is only asked when both sides have data; otherwise there
+    // is nothing to choose and `mode` is ignored. Except for keep-remote: what
+    // is here may be older copies of the server's tasks with unsent edits,
+    // which would upload.
+    if mode == Some(JoinMode::KeepRemote) && remote.has_data {
+        inject(fail, "after_wipe")?;
+        return store.take_account(cfg).await;
+    }
+    if own_has && mode.is_none() {
+        return Err(VelvetError::InvalidInput(CHOOSE_JOIN.into()));
     }
 
-    // The account's data replaces what is here: there is nothing here to
-    // keep, or it is to be discarded. TaskChampion then starts from the
-    // server's snapshot instead of replaying every version, and this device's
-    // settings are never sent. Only for an account with current settings: the
-    // steps below also see to one that has none or old ones.
-    let current = |m: &MetaRecord| m.schema == crate::keys::SCHEMA_VERSION;
-    let current = remote.meta.as_ref().is_some_and(current);
-    // Never synced: it happens within the sync, without moving the data aside,
-    // as another process (`velvet add`) may be at work.
-    if current && mode.is_none() && last.is_none() {
-        let synced = match store.holds_only_settings().await {
-            Ok(true) => store.sync_in_place_of_settings(cfg).await,
-            Ok(false) => Ok(None),
-            Err(e) => Err(e),
-        };
-        match synced {
-            Ok(None) => {}
-            Ok(Some(_)) => {
-                let out = changed(&store);
-                return (Some(store), Ok(out));
-            }
-            Err(e) => return (Some(store), Err(e)),
-        }
+    let new = last.is_none() && !store.has_synced().await?;
+    // There is nothing here to keep: TaskChampion then starts from the server's
+    // snapshot instead of replaying every version, and this device's settings
+    // are never sent. Another process (`velvet add`) may be at work.
+    if new
+        && remote.meta.is_some()
+        && store.holds_only_settings().await?
+        && store.sync_in_place_of_settings(cfg).await?.is_some()
+    {
+        return Ok(changed(store));
     }
-    let replaces = match mode {
-        _ if !current => Ok(false),
-        Some(JoinMode::KeepRemote) => Ok(true),
-        Some(_) => Ok(false),
-        None if last.is_none() || own_has => Ok(false),
-        None => store.has_unsynced_ops().await.map(|pending| !pending),
-    };
-    let replaces = match replaces {
-        Ok(r) => r,
-        Err(e) => return (Some(store), Err(e)),
-    };
-    if replaces {
-        let body = Body::Pull { cfg, fail };
-        let (reopened, out) = wipe_store(store, true, make, wipe, body).await;
-        return match reopened {
-            Some(s) => {
-                let out = out.map(|()| changed(&s));
-                (Some(s), out)
-            }
-            None => (
-                None,
-                out.map(|()| SyncOutcome {
-                    changed: true,
-                    sent: false,
-                    put_back: 0,
-                    left_out: 0,
-                }),
-            ),
-        };
+    inject(fail, "before_sync")?;
+    if !new || has_data(&store.all_data().await?) {
+        return store.merge_into(cfg).await;
     }
-
-    // A replica that synced with another account carries no pending
-    // operations and the other account's base version: rebuild it so
-    // everything uploads. Keep-remote discards it. With nothing of its own
-    // to keep it is discarded too, unless it holds unsynced operations
-    // (edits made since its last sync, or a retry of a join that already
-    // succeeded), which a rebuild preserves.
-    let wipe_keeps_data = match mode {
-        Some(JoinMode::KeepRemote) => Some(false),
-        _ if last.is_some() => match own_has {
-            true => Some(true),
-            false => match store.has_unsynced_ops().await {
-                Ok(pending) => Some(pending),
-                Err(e) => return (Some(store), Err(e)),
-            },
-        },
-        _ => None,
-    };
-    if let Some(keep) = wipe_keeps_data {
-        let (reopened, out) = wipe_store(store, keep, make, wipe, Body::None).await;
-        store = match reopened {
-            Some(s) => s,
-            None => {
-                return (
-                    None,
-                    out.map(|()| SyncOutcome {
-                        changed: true,
-                        sent: false,
-                        put_back: 0,
-                        left_out: 0,
-                    }),
-                );
-            }
-        };
-        if let Err(e) = out {
-            return (Some(store), Err(e));
-        }
-        if let Err(e) = inject(fail, "after_wipe") {
-            return (Some(store), Err(e));
-        }
+    // Write the account's meta first so its fresh timestamps beat this device's
+    // defaults.
+    if let Some(meta) = &remote.meta {
+        store.write_meta(meta).await?;
     }
-    let fixed = match mode {
-        Some(JoinMode::Merge) => store.merge_fixup(&remote).await,
-        // Write the account's meta first so its fresh timestamps beat this
-        // device's defaults.
-        _ => match &remote.meta {
-            Some(meta) => store.write_meta(meta).await,
-            None => Ok(()),
-        },
-    };
-    if let Err(e) = fixed.and_then(|()| inject(fail, "before_sync")) {
-        return (Some(store), Err(e));
-    }
-    let out = store.sync(cfg).await.map(|_| changed(&store));
-    (Some(store), out)
+    store.sync(cfg).await?;
+    Ok(changed(store))
 }
 
 /// A join with `JoinMode::Rejoin` (see [`Engine::join`]).
@@ -1136,166 +934,36 @@ async fn upload_to<S: Storage>(store: &mut Store<S>, cfg: &SyncConfig) -> Result
     store.upload(cfg).await
 }
 
-/// What to do on the fresh store between the wipe's `Begin` and `Commit`.
-enum Body<'a> {
-    /// Nothing (a plain wipe or rebuild).
-    None,
-    /// Keep-local: pull the account's records into the empty store, replace
-    /// them with this device's records and meta, and push. Nothing reaches
-    /// the server before the final sync, so a failure anywhere rolls back to
-    /// the original replica.
-    KeepLocal {
-        cfg: &'a SyncConfig,
-        meta: &'a MetaRecord,
-        fail: Option<&'static str>,
-    },
-    /// Take the account's data in place of this device's. As with keep-local,
-    /// a failure rolls back to the original replica; the error stays the
-    /// sync's own.
-    Pull {
-        cfg: &'a SyncConfig,
-        fail: Option<&'static str>,
-    },
-}
-
-/// Exports (if asked), drops the store, wipes the storage, reopens it empty
-/// and re-imports. On failure the old data is reopened (the export is kept in
-/// memory only) and the error returned; `None` means nothing could be
-/// reopened.
-async fn wipe_store<S, F, Fut, W, WFut>(
-    mut store: Store<S>,
-    keep_data: bool,
+/// [`Engine::clear`]. `None`: nothing could be opened again.
+async fn clear_store<S, F, Fut, C, CFut>(
+    store: Store<S>,
     make: &F,
-    wipe: &W,
-    body: Body<'_>,
+    clear: &C,
 ) -> (Option<Store<S>>, Result<()>)
 where
     S: Storage,
     F: Fn() -> Fut,
     Fut: Future<Output = Result<S>>,
-    W: Fn(WipeStep) -> WFut,
-    WFut: Future<Output = Result<bool>>,
+    C: Fn() -> CFut,
+    CFut: Future<Output = Result<()>>,
 {
-    let tz = store.tz();
-    let journal = store.journal();
-    let records = if keep_data {
-        match store.export_all().await {
-            Ok(r) => r,
-            Err(e) => return (Some(store), Err(e)),
-        }
-    } else {
-        Vec::new()
-    };
-    // A rebuild that syncs goes on with this connection.
-    let connection = match body {
-        Body::None => None,
-        _ => store.take_connection(),
-    };
-    let keeps_error = matches!(body, Body::Pull { .. });
-    let had = store.index_arc();
-    // An open SQLite handle would block moving its file, so close the store
-    // first.
+    let (tz, journal) = (store.tz(), store.journal());
+    // An open SQLite handle would block deleting its file.
     drop(store);
-
-    let rebuilt: Result<Store<S>> = async {
-        wipe(WipeStep::Begin).await?;
-        let storage = make().await?;
-        let mut fresh = match body {
-            // No meta record of its own: nothing may upload on the pull.
-            Body::KeepLocal { .. } | Body::Pull { .. } => Store::open_bare(storage, tz).await?,
-            Body::None => Store::open_readable(storage, tz).await?,
-        };
-        fresh.hand_connection(connection);
-        match body {
-            Body::None => {
-                if keep_data {
-                    // Cloned: the export must survive a failed import.
-                    // Trashed records stay behind: a new account has no use for them.
-                    let live = records
-                        .iter()
-                        .filter(|(_, props)| {
-                            props.get("status").map(String::as_str) != Some("deleted")
-                        })
-                        .cloned()
-                        .collect();
-                    fresh.import_as_new(live).await?;
-                }
-            }
-            Body::KeepLocal { cfg, meta, fail } => {
-                fresh.sync(cfg).await?;
-                inject(fail, "after_pull")?;
-                fresh.replace_all_with(records.clone(), meta).await?;
-                inject(fail, "after_commit")?;
-                fresh.sync(cfg).await?;
-                inject(fail, "after_push")?;
-            }
-            Body::Pull { cfg, fail } => {
-                inject(fail, "after_wipe")?;
-                fresh.sync(cfg).await?;
-                inject(fail, "after_pull")?;
-            }
-        }
-        // The commit point. If it fails the wipe failed: `fresh` is dropped
-        // on the way out and the rollback below runs.
-        wipe(WipeStep::Commit).await?;
-        Ok(fresh)
+    let mut out = clear().await;
+    if out.is_ok() {
+        out = journal.clear().await;
     }
-    .await;
-    match rebuilt {
-        Ok(mut fresh) => {
-            // The same account under another key: the journal goes on, as a
-            // restored server may have the old one again.
-            let has = &fresh.index().tasks;
-            let same = keeps_error && had.tasks.keys().any(|id| has.contains_key(id));
-            fresh.keep_journal(journal, !same).await;
-            (Some(fresh), Ok(()))
+    let opened = match make().await {
+        Ok(storage) => Store::open_readable(storage, tz).await,
+        Err(e) => Err(e),
+    };
+    match opened {
+        Ok(mut s) => {
+            s.keep_journal(journal).await;
+            (Some(s), out)
         }
-        Err(e) => {
-            // The failed rebuild's store is gone (dropped above). Put the
-            // previous data back: storage that keeps it aside restores it
-            // itself; otherwise re-import the export into whatever opens.
-            let by_storage = wipe(WipeStep::Rollback).await.unwrap_or(false);
-            let back = match make().await {
-                Ok(storage) => Store::open_readable(storage, tz).await.ok(),
-                Err(_) => None,
-            };
-            let back = match back {
-                Some(mut s) => {
-                    s.keep_journal(journal, !by_storage).await;
-                    Some(s)
-                }
-                None => None,
-            };
-            // Re-imported whole, trashed records included (unlike the
-            // `Body::None` rebuild for a new account): this puts the previous
-            // data back, and deleted records must stay deleted rather than
-            // vanish. Only storage that can't restore itself (memory, used
-            // for tests and previews) gets here.
-            let (back, restored) = match back {
-                Some(mut s) if !by_storage && keep_data => {
-                    let ok = s.import_as_new(records).await.is_ok();
-                    (Some(s), ok)
-                }
-                Some(s) => (Some(s), by_storage),
-                None => (None, false),
-            };
-            // A failed pull keeps its kind once the replica is back: callers
-            // tell offline from signed out.
-            if restored && keeps_error {
-                return (back, Err(e));
-            }
-            let note = if restored {
-                "; previous data restored"
-            } else if keep_data || by_storage {
-                "; previous data could NOT be restored"
-            } else {
-                ""
-            };
-            (
-                back,
-                Err(VelvetError::Storage(format!("wipe failed: {e}{note}"))),
-            )
-        }
+        Err(e) => (None, out.and(Err(e))),
     }
 }
 
@@ -1382,8 +1050,8 @@ const SQLITE_FILES: [&str; 4] = [
 const BACKUP_SUFFIX: &str = ".prio-wipe-bak";
 
 /// Every file [`Engine::open_sqlite`] may keep in its directory: the SQLite
-/// database and its auxiliary files, a wipe's backups and marker, and the sync
-/// journal with its temporary file; and what Velvet 0.14 noted about an upload.
+/// database (first) and its auxiliary files, and the sync journal with its
+/// temporary file; and what Velvet 0.14 left of a wipe or noted about an upload.
 /// For removing a device's data (`velvet logout --remove-data`) without listing
 /// them anywhere else.
 #[cfg(feature = "native")]
@@ -1403,8 +1071,26 @@ pub fn sqlite_data_files() -> Vec<String> {
         .collect()
 }
 
+/// Deletes all of them, the database first: while that is there, nothing was
+/// deleted. (SQLite ignores and removes a `-wal` without its database.)
+#[cfg(feature = "native")]
+async fn delete_sqlite(dir: std::path::PathBuf) -> Result<()> {
+    let mut out = Ok(());
+    for (n, name) in sqlite_data_files().iter().enumerate() {
+        let path = dir.join(name);
+        if let Err(e) = fs_retry(|| std::fs::remove_file(&path)).await {
+            let e = VelvetError::Storage(format!("cannot delete {}: {e}", path.display()));
+            if n == 0 {
+                return Err(e);
+            }
+            out = out.and(Err(e));
+        }
+    }
+    out
+}
+
 /// Runs `op`, retrying briefly: a dropped store's connection may close a
-/// moment later, and Windows refuses to move or delete an open file.
+/// moment later, and Windows refuses to delete an open file.
 #[cfg(feature = "native")]
 async fn fs_retry(op: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
     let mut attempts = 0;
@@ -1421,15 +1107,19 @@ async fn fs_retry(op: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
     }
 }
 
-/// Exists while a wipe is in progress and not yet committed. Its removal is
+// Up to 0.14.0 a join could move the database aside and put it back if it failed.
+// What is left of one that was stopped in the middle is settled when it is
+// opened. Remove this after 0.15.0: `recover_sqlite_backups`,
+// `restore_sqlite_backups`, `BACKUP_SUFFIX`, `WIPE_MARKER` and their tests.
+
+/// Existed while a wipe was in progress and not yet committed. Its removal was
 /// the commit point: with the marker present the backups are the original data,
 /// without it any `*.prio-wipe-bak` is stale and must never be restored.
 #[cfg(feature = "native")]
 const WIPE_MARKER: &str = "taskchampion.prio-wipe-pending";
 
-/// Moves the backups back over whatever is there. Order matters for crashes
-/// part-way through `Begin`, which renames the auxiliary files first and the
-/// main database last:
+/// Moves the backups back over whatever is there. The wipe renamed the auxiliary
+/// files first and the main database last, so:
 /// - main backup present: every original file was moved aside, so all files
 ///   not backed up are new and are discarded, and every backup is restored;
 /// - main backup absent: the main database was never moved and is still the
@@ -1453,85 +1143,6 @@ fn restore_sqlite_backups(dir: &std::path::Path) -> std::io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// The SQLite wipe. `Begin` writes the marker, then moves the database and
-/// its journal files aside (`*.prio-wipe-bak`, auxiliary files first, the
-/// main database last) rather than deleting them. `Commit` removes the marker
-/// (the commit point; if that fails the wipe has failed) and then the backups
-/// best-effort. `Rollback` restores the backups and removes the marker last.
-#[cfg(feature = "native")]
-async fn sqlite_wipe(dir: std::path::PathBuf, step: WipeStep) -> Result<bool> {
-    let io = |what: &str, path: &std::path::Path, e: std::io::Error| {
-        VelvetError::Storage(format!("cannot {what} {}: {e}", path.display()))
-    };
-    let bak = |name: &str| dir.join(format!("{name}{BACKUP_SUFFIX}"));
-    let marker = dir.join(WIPE_MARKER);
-    match step {
-        WipeStep::Begin => {
-            // A marker means an earlier wipe has not settled: its backups are
-            // the real data, so touch nothing.
-            if marker.exists() {
-                return Err(VelvetError::Storage(format!(
-                    "a previous wipe is unfinished ({} exists)",
-                    marker.display()
-                )));
-            }
-            // Nothing older than this wipe may be mistaken for its backups.
-            for name in SQLITE_FILES {
-                let backup = bak(name);
-                fs_retry(|| std::fs::remove_file(&backup))
-                    .await
-                    .map_err(|e| io("remove", &backup, e))?;
-            }
-            let file = std::fs::File::create(&marker).map_err(|e| io("create", &marker, e))?;
-            file.sync_all().map_err(|e| io("sync", &marker, e))?;
-            drop(file);
-            // On failure the owner calls `Rollback`, which moves back
-            // whatever was already set aside.
-            for name in SQLITE_FILES.into_iter().rev() {
-                let path = dir.join(name);
-                if path.exists() {
-                    let backup = bak(name);
-                    fs_retry(|| std::fs::rename(&path, &backup))
-                        .await
-                        .map_err(|e| io("move aside", &path, e))?;
-                }
-            }
-            Ok(false)
-        }
-        WipeStep::Commit => {
-            fs_retry(|| std::fs::remove_file(&marker))
-                .await
-                .map_err(|e| io("commit (remove marker)", &marker, e))?;
-            // Auxiliary backups first, the main one last: a leftover main
-            // backup is the one that is still correct to restore.
-            for name in SQLITE_FILES.into_iter().rev() {
-                let backup = bak(name);
-                if let Err(e) = fs_retry(|| std::fs::remove_file(&backup)).await {
-                    // Harmless: without the marker it is deleted at next open.
-                    eprintln!("velvet: cannot remove {}: {e}", backup.display());
-                }
-            }
-            Ok(false)
-        }
-        WipeStep::Rollback => {
-            // The store using the new files is already dropped; Windows may
-            // still hold them for a moment, so retry.
-            let mut attempts = 0;
-            while let Err(e) = restore_sqlite_backups(&dir) {
-                attempts += 1;
-                if attempts > 40 {
-                    return Err(io("restore backups in", &dir, e));
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-            fs_retry(|| std::fs::remove_file(&marker))
-                .await
-                .map_err(|e| io("remove", &marker, e))?;
-            Ok(true)
-        }
-    }
 }
 
 /// Settles what a crash during a wipe left behind. With the marker present
@@ -1563,13 +1174,13 @@ fn recover_sqlite_backups(dir: &std::path::Path) {
     }
 }
 
-/// The IndexedDB wipe, with the same protocol as the SQLite one: the stored
-/// data is copied into a backup database `<name>-wipe-bak`, whose `pending`
-/// flag is written in the same transaction as the copy, before the main
-/// database is cleared. `commit` clears the flag (the commit point) and then
-/// deletes the backup; `rollback` and `recover` (run at open, after a crash
-/// or a closed tab) copy a flagged backup back into the main database, and
-/// delete an unflagged one.
+/// Clears the IndexedDB database, and settles what a wipe of 0.14.0 left when it
+/// was stopped in the middle, as [`recover_sqlite_backups`] does: it copied the
+/// data into a backup database `<name>-wipe-bak`, whose `pending` flag was
+/// written in the same transaction as the copy, before it cleared the main
+/// database. A flagged backup is the data; an unflagged one is stale.
+///
+/// Remove `recover` after 0.15.0, with all but `clear`, `open` and `fail`.
 ///
 /// TaskChampion's storage never closes its connection when dropped, so the
 /// main database is never deleted, only cleared. The backup is ours: every
@@ -1577,14 +1188,12 @@ fn recover_sqlite_backups(dir: &std::path::Path) {
 #[cfg(target_arch = "wasm32")]
 mod idb_wipe {
     use crate::error::{Result, VelvetError};
-    use idb::event::DatabaseEvent;
     use wasm_bindgen::JsValue;
 
     const FLAG_STORE: &str = "velvet_wipe_flag";
-    const FLAG_KEY: &str = "pending";
 
     /// `(store name, [(key, value)])` for every object store.
-    type Dump = Vec<(String, Vec<(JsValue, JsValue)>)>;
+    pub(super) type Dump = Vec<(String, Vec<(JsValue, JsValue)>)>;
 
     fn backup_name(name: &str) -> String {
         format!("{name}-wipe-bak")
@@ -1646,7 +1255,7 @@ mod idb_wipe {
     }
 
     /// Every record of every object store except `skip`.
-    async fn dump(db: &idb::Database, skip: Option<&str>) -> Result<Dump> {
+    pub(super) async fn dump(db: &idb::Database, skip: Option<&str>) -> Result<Dump> {
         let f = fail("read");
         let names: Vec<String> = db
             .store_names()
@@ -1674,14 +1283,10 @@ mod idb_wipe {
         Ok(out)
     }
 
-    /// Writes `dump` into `db` in one transaction (clearing first when
-    /// `clear`), plus the pending flag when `flag`.
-    async fn fill(db: &idb::Database, dump: &Dump, clear: bool, flag: bool) -> Result<()> {
+    /// Writes `dump` into `db` in place of what is there, in one transaction.
+    pub(super) async fn fill(db: &idb::Database, dump: &Dump) -> Result<()> {
         let f = fail("write");
-        let mut names: Vec<String> = dump.iter().map(|(n, _)| n.clone()).collect();
-        if flag {
-            names.push(FLAG_STORE.to_string());
-        }
+        let names: Vec<String> = dump.iter().map(|(n, _)| n.clone()).collect();
         if names.is_empty() {
             return Ok(());
         }
@@ -1690,65 +1295,18 @@ mod idb_wipe {
             .map_err(&f)?;
         for (n, rows) in dump {
             let store = tx.object_store(n).map_err(&f)?;
-            if clear {
-                store.clear().map_err(&f)?;
-            }
+            store.clear().map_err(&f)?;
             for (k, v) in rows {
                 store.put(v, Some(k)).map_err(&f)?;
             }
-        }
-        if flag {
-            tx.object_store(FLAG_STORE)
-                .map_err(&f)?
-                .put(&JsValue::TRUE, Some(&JsValue::from_str(FLAG_KEY)))
-                .map_err(&f)?;
         }
         tx.await.map_err(&f)?;
         Ok(())
     }
 
-    /// Copies the main database into a flagged backup, then clears it.
-    pub(super) async fn begin(name: &str) -> Result<()> {
-        // An earlier wipe that has not settled holds the real data: touch
-        // nothing.
-        if let Some(old) = open_backup(name).await? {
-            let pending = flagged(&old).await;
-            old.close();
-            if pending? {
-                return Err(VelvetError::Storage(
-                    "a previous wipe is unfinished (backup flagged)".into(),
-                ));
-            }
-            delete(&backup_name(name)).await?;
-        }
-        let main = open(name).await?;
-        let data = dump(&main, None).await;
-        main.close();
-        let data = data?;
-
-        let f = fail("create backup");
-        let stores: Vec<String> = data.iter().map(|(n, _)| n.clone()).collect();
-        let mut req = idb::Factory::new()
-            .map_err(&f)?
-            .open(&backup_name(name), Some(1))
-            .map_err(&f)?;
-        req.on_upgrade_needed(move |ev| {
-            if let Ok(db) = ev.database() {
-                for n in stores.iter().map(String::as_str).chain([FLAG_STORE]) {
-                    let _ = db.create_object_store(n, idb::ObjectStoreParams::new());
-                }
-            }
-        });
-        let bak = req.await.map_err(&f)?;
-        let filled = fill(&bak, &data, false, true).await;
-        bak.close();
-        filled?;
-        clear(name).await
-    }
-
     /// Empties every object store of the main database.
-    async fn clear(name: &str) -> Result<()> {
-        let f = fail("wipe");
+    pub(super) async fn clear(name: &str) -> Result<()> {
+        let f = fail("clear");
         let db = open(name).await?;
         let wiped = async {
             let stores = db.store_names();
@@ -1767,30 +1325,10 @@ mod idb_wipe {
         wiped.map_err(&f)
     }
 
-    /// The commit point: clear the flag, then drop the backup (best effort,
-    /// an unflagged backup is deleted at the next open).
-    pub(super) async fn commit(name: &str) -> Result<()> {
-        let Some(bak) = open_backup(name).await? else {
-            return Ok(());
-        };
-        let f = fail("commit");
-        let cleared = async {
-            let tx = bak.transaction(&[FLAG_STORE], idb::TransactionMode::ReadWrite)?;
-            tx.object_store(FLAG_STORE)?.clear()?;
-            tx.await?;
-            Ok(())
-        }
-        .await;
-        bak.close();
-        cleared.map_err(&f)?;
-        let _ = delete(&backup_name(name)).await;
-        Ok(())
-    }
-
     /// Puts a flagged backup back into the main database and removes it; an
     /// unflagged or missing one is just removed (the main database was never
     /// cleared).
-    async fn restore(name: &str) -> Result<()> {
+    pub(super) async fn recover(name: &str) -> Result<()> {
         let Some(bak) = open_backup(name).await? else {
             return Ok(());
         };
@@ -1802,20 +1340,11 @@ mod idb_wipe {
         bak.close();
         if let Some(data) = data? {
             let main = open(name).await?;
-            let filled = fill(&main, &data, true, false).await;
+            let filled = fill(&main, &data).await;
             main.close();
             filled?;
         }
         delete(&backup_name(name)).await
-    }
-
-    pub(super) async fn rollback(name: &str) -> Result<()> {
-        restore(name).await
-    }
-
-    /// At open: settle whatever an interrupted wipe left behind.
-    pub(super) async fn recover(name: &str) -> Result<()> {
-        restore(name).await
     }
 }
 
@@ -2164,62 +1693,18 @@ mod tests {
         let tz: Tz = "Pacific/Kiritimati".parse().unwrap();
         e.set_tz(tz).await.unwrap();
         let before = e.revision();
-        e.wipe(false).await.unwrap();
+        e.clear().await.unwrap();
         let snap = e.snapshot();
         assert!(snap.tasks.is_empty() && snap.lists.is_empty());
         assert_eq!(snap.meta, crate::MetaRecord::default());
         assert_eq!(snap.tz, tz, "the zone survives a wipe");
         assert_eq!(e.revision(), before + 1);
         // An already empty store still publishes.
-        e.wipe(false).await.unwrap();
+        e.clear().await.unwrap();
         assert_eq!(e.revision(), before + 2);
         // Still usable.
         e.exec(Command::AddTask(new_task("again"))).await.unwrap();
         assert_eq!(e.snapshot().tasks.len(), 1);
-    }
-
-    #[cfg(feature = "native")]
-    #[tokio::test]
-    async fn wipe_keep_data_rebuilds_unsynced() {
-        use crate::test_support::Account;
-        let Some(srv) = crate::test_support::spawn_velvet_server() else {
-            return;
-        };
-        let e = Engine::open_in_memory(cfg()).await.unwrap();
-        let CommandOutput::Task(a) = e.exec(Command::AddTask(new_task("a"))).await.unwrap() else {
-            panic!()
-        };
-        let CommandOutput::Task(b) = e.exec(Command::AddTask(new_task("b"))).await.unwrap() else {
-            panic!()
-        };
-        e.exec(Command::CreateList {
-            name: "Work".into(),
-        })
-        .await
-        .unwrap();
-        e.sync(Account::new(&srv).await.config(false))
-            .await
-            .unwrap();
-        let before = e.snapshot();
-        let rev = e.revision();
-        e.wipe(true).await.unwrap();
-        let after = e.snapshot();
-        assert_eq!(after.tasks, before.tasks);
-        assert_eq!(after.lists, before.lists);
-        assert!(after.tasks.contains_key(&a) && after.tasks.contains_key(&b));
-        assert_eq!(e.revision(), rev + 1);
-        // Everything is unsynced again (the base version is NIL: the wipe
-        // started from empty storage, and the upload below to a fresh
-        // account only succeeds from a NIL parent).
-        assert!(e.local_operations_for_test().await > 0);
-        // So a different account gets it all.
-        let other = Account::new(&srv).await.config(false);
-        let probe = crate::join::probe_remote(&other).await.unwrap();
-        assert!(!probe.has_data);
-        e.sync(other.clone()).await.unwrap();
-        let probe = crate::join::probe_remote(&other).await.unwrap();
-        assert_eq!(probe.tasks, 2);
-        assert_eq!(probe.lists, 1);
     }
 
     #[cfg(feature = "native")]
@@ -2230,7 +1715,7 @@ mod tests {
         e.exec(Command::AddTask(new_task("x"))).await.unwrap();
         let file = dir.join("taskchampion.sqlite3");
         assert!(file.exists());
-        e.wipe(false).await.unwrap();
+        e.clear().await.unwrap();
         assert!(e.snapshot().tasks.is_empty());
         // A fresh database was created in its place.
         assert!(file.exists());
@@ -2257,132 +1742,92 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// Another program holds the file: nothing is deleted.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_failed_clear_keeps_the_old_store() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (dir, e) = device(true).await;
+        let dir = dir.unwrap();
+        add(&e, "keep").await;
+        let file = dir.path().join(SQLITE_FILES[0]);
+        // Shared for reading and writing, not for deleting.
+        let share = std::fs::OpenOptions::new().read(true).share_mode(3).clone();
+        let held = share.open(&file).unwrap();
+        let err = e.clear().await.unwrap_err();
+        assert!(err.to_string().contains("cannot delete"), "{err}");
+        assert_eq!(titles_of(&e), ["keep"]);
+        add(&e, "more").await;
+        drop(held);
+        close_engine(e).await;
+        let open = || Engine::open_sqlite(dir.path().to_path_buf(), cfg());
+        let e = open().await.unwrap();
+        assert_eq!(titles_of(&e), ["keep", "more"]);
+        e.clear().await.unwrap();
+        assert!(e.snapshot().tasks.is_empty());
+        close_engine(e).await;
+    }
+
+    /// The same for any storage that says it can't.
     #[cfg(feature = "native")]
     #[tokio::test]
-    async fn failed_wipe_keeps_the_old_store() {
-        use std::sync::atomic::AtomicBool;
-        let fail = Arc::new(AtomicBool::new(true));
-        // A file-backed engine whose wipe fails: the data must survive.
-        let dir = std::env::temp_dir().join(format!("prio-wipefail-{}", uuid::Uuid::new_v4()));
-        let d2 = dir.clone();
-        let f2 = fail.clone();
+    async fn a_store_that_cant_be_cleared_stays_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         let e = Engine::start(
             chrono_tz::UTC,
             move || {
-                let dir = d2.clone();
-                async move {
-                    std::fs::create_dir_all(&dir).unwrap();
-                    Ok(taskchampion::SqliteStorage::new(
-                        dir,
-                        taskchampion::storage::AccessMode::ReadWrite,
-                        true,
-                    )
-                    .await?)
-                }
+                let mode = taskchampion::storage::AccessMode::ReadWrite;
+                let open = taskchampion::SqliteStorage::new(dir.clone(), mode, true);
+                async move { Ok(open.await?) }
             },
-            move |step| {
-                let f = f2.clone();
-                async move {
-                    match step {
-                        WipeStep::Begin if f.load(Ordering::SeqCst) => {
-                            Err(VelvetError::Storage("nope".into()))
-                        }
-                        // Nothing was touched, so the storage is as it was.
-                        WipeStep::Rollback => Ok(true),
-                        _ => Ok(false),
-                    }
-                }
-            },
+            || async { Err(VelvetError::Storage("nope".into())) },
             Journal::Memory,
         )
         .await
         .unwrap();
-        e.exec(Command::AddTask(new_task("keep"))).await.unwrap();
-        let Err(VelvetError::Storage(m)) = e.wipe(true).await else {
-            panic!("the wipe must fail")
-        };
-        assert!(
-            m.contains("nope") && m.contains("previous data restored"),
-            "{m}"
+        add(&e, "keep").await;
+        let rev = e.revision();
+        assert_eq!(
+            e.clear().await.unwrap_err(),
+            VelvetError::Storage("nope".into())
         );
-        assert_eq!(e.snapshot().tasks.len(), 1);
-        e.exec(Command::AddTask(new_task("more"))).await.unwrap();
-        assert_eq!(e.snapshot().tasks.len(), 2);
-        drop(e);
-        std::fs::remove_dir_all(dir).ok();
+        assert_eq!(e.revision(), rev, "a failed clear does not publish");
+        add(&e, "more").await;
+        assert_eq!(titles_of(&e), ["keep", "more"]);
+        close_engine(e).await;
     }
 
-    /// A store factory that fails on the listed (1-based) calls.
-    #[cfg(feature = "native")]
-    fn failing_sqlite_make(
-        dir: std::path::PathBuf,
-        fail_on: &'static [usize],
-    ) -> impl Fn() -> std::pin::Pin<Box<dyn Future<Output = Result<taskchampion::SqliteStorage>>>>
-    + Send
-    + 'static {
-        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        move || {
-            let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
-            let dir = dir.clone();
-            Box::pin(async move {
-                if fail_on.contains(&n) {
-                    return Err(VelvetError::Storage("injected open failure".into()));
-                }
-                Ok(taskchampion::SqliteStorage::new(
-                    dir,
-                    taskchampion::storage::AccessMode::ReadWrite,
-                    true,
-                )
-                .await?)
-            })
-        }
-    }
-
+    /// Signing out with "remove data" leaves nothing of a task in any file,
+    /// also not what 0.14.0 left there.
     #[cfg(feature = "native")]
     #[tokio::test]
-    async fn sqlite_wipe_failing_after_the_destroy_step_keeps_the_data() {
-        for keep_data in [true, false] {
-            let dir = std::env::temp_dir().join(format!("prio-wipe2-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            let d = dir.clone();
-            // Call 1 opens; call 2 (the rebuild) fails; call 3 reopens.
-            let e = Engine::start(
-                chrono_tz::UTC,
-                failing_sqlite_make(dir.clone(), &[2]),
-                move |step| sqlite_wipe(d.clone(), step),
-                Journal::Memory,
-            )
+    async fn clear_leaves_no_trace_of_a_task() {
+        let Some(srv) = crate::test_support::spawn_velvet_server() else {
+            return;
+        };
+        let (dir, e) = device(true).await;
+        let dir = dir.unwrap();
+        let id = add(&e, "SECRET-TITLE").await;
+        e.sync(Account::new(&srv).await.config(false))
             .await
             .unwrap();
-            e.exec(Command::AddTask(new_task("precious")))
-                .await
-                .unwrap();
-            let rev = e.revision();
-            let Err(VelvetError::Storage(m)) = e.wipe(keep_data).await else {
-                panic!("the wipe must fail")
-            };
-            assert!(
-                m.contains("injected") && m.contains("previous data restored"),
-                "{m}"
-            );
-            assert_eq!(e.snapshot().tasks.len(), 1, "keep_data={keep_data}");
-            assert_eq!(e.revision(), rev, "a failed wipe does not publish");
-            // The engine still works and nothing is left behind.
-            e.exec(Command::AddTask(new_task("more"))).await.unwrap();
-            assert_eq!(e.snapshot().tasks.len(), 2);
-            let h = e.take_thread_for_test().unwrap();
-            drop(e);
-            h.join().unwrap();
-            let names: Vec<_> = std::fs::read_dir(&dir)
-                .unwrap()
-                .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
-                .collect();
-            assert!(
-                !names.iter().any(|n| n.ends_with(BACKUP_SUFFIX)),
-                "{names:?}"
-            );
-            std::fs::remove_dir_all(dir).ok();
+        for name in sqlite_data_files() {
+            let path = dir.path().join(name);
+            if !path.exists() {
+                std::fs::write(path, "SECRET-TITLE").unwrap();
+            }
         }
+        std::fs::remove_file(dir.path().join(WIPE_MARKER)).unwrap();
+        e.clear().await.unwrap();
+        for file in std::fs::read_dir(dir.path()).unwrap() {
+            let path = file.unwrap().path();
+            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+            for trace in ["SECRET-TITLE".to_string(), id.0.to_string()] {
+                assert!(!text.contains(&trace), "{trace} in {}", path.display());
+            }
+        }
+        close_engine(e).await;
     }
 
     #[cfg(feature = "native")]
@@ -2498,7 +1943,7 @@ mod tests {
         let dir = wipe_dir();
         let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
         e.exec(Command::AddTask(new_task("old"))).await.unwrap();
-        e.wipe(false).await.unwrap();
+        e.clear().await.unwrap();
         e.exec(Command::AddTask(new_task("after"))).await.unwrap();
         assert!(!dir.join(WIPE_MARKER).exists(), "commit removed the marker");
         close_engine(e).await;
@@ -2571,45 +2016,6 @@ mod tests {
         assert!(!wal_bak.exists() && !marker.exists());
         close_engine(e).await;
         std::fs::remove_dir_all(dir).ok();
-    }
-
-    #[tokio::test]
-    async fn in_memory_wipe_failing_after_the_destroy_step_reimports() {
-        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let c = calls.clone();
-        // Call 1 opens; call 2 (the rebuild) fails; call 3 reopens (empty).
-        let e = Engine::start(
-            chrono_tz::UTC,
-            move || {
-                let n = c.fetch_add(1, Ordering::SeqCst) + 1;
-                async move {
-                    if n == 2 {
-                        Err(VelvetError::Storage("injected open failure".into()))
-                    } else {
-                        Ok(taskchampion::storage::inmemory::InMemoryStorage::new())
-                    }
-                }
-            },
-            |_| async { Ok(false) },
-            Journal::Memory,
-        )
-        .await
-        .unwrap();
-        e.exec(Command::AddTask(new_task("precious")))
-            .await
-            .unwrap();
-        let before = e.snapshot();
-        let Err(VelvetError::Storage(m)) = e.wipe(true).await else {
-            panic!("the wipe must fail")
-        };
-        assert!(m.contains("previous data restored"), "{m}");
-        assert_eq!(e.snapshot().tasks, before.tasks);
-        // Without keep_data there is nothing to restore, and it says so by saying nothing.
-        calls.store(1, Ordering::SeqCst);
-        let Err(VelvetError::Storage(m)) = e.wipe(false).await else {
-            panic!("the wipe must fail")
-        };
-        assert!(!m.contains("restored"), "{m}");
     }
 
     #[tokio::test]
@@ -2706,59 +2112,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "native")]
-    #[tokio::test]
-    async fn keep_local_retry_after_failure_between_steps_converges() {
-        let Some(srv) = crate::test_support::spawn_velvet_server() else {
-            return;
-        };
-        for sqlite in [false, true] {
-            for stage in ["after_pull", "after_commit", "after_push"] {
-                let (k, s, _) = account(&srv).await;
-                let (dir, b) = device(sqlite).await;
-                let mine = add(&b, "mine").await;
-                b.exec(Command::RenameList {
-                    list: ListKey::MyTasks,
-                    name: "Mine".into(),
-                })
-                .await
-                .unwrap();
-                let own = live_ids(&b);
-                let server_before = probe_remote(&k.config(false)).await.unwrap();
-                let err = b
-                    .join_failing_at(k.config(false), None, Some(JoinMode::KeepLocal), stage)
-                    .await
-                    .unwrap_err();
-                let msg = err.to_string();
-                assert!(
-                    msg.contains("injected") && msg.contains("previous data restored"),
-                    "{stage}: {msg}"
-                );
-                // This device is exactly as it was.
-                assert_eq!(live_ids(&b), own, "{stage} sqlite={sqlite}");
-                assert_eq!(b.snapshot().meta.my_tasks_name.as_deref(), Some("Mine"));
-                assert_clean(&dir);
-                let server_after = probe_remote(&k.config(false)).await.unwrap();
-                if stage != "after_push" {
-                    // Nothing of this device reached the server.
-                    assert_eq!(server_after, server_before, "{stage}");
-                }
-                // A retry with the same arguments finishes the job (after
-                // `after_push` the server already has this device's data, so
-                // the retry sees nothing of its own and just syncs).
-                b.join(k.config(false), None, Some(JoinMode::KeepLocal))
-                    .await
-                    .unwrap();
-                s.sync(k.config(false)).await.unwrap();
-                s.sync(k.config(false)).await.unwrap();
-                assert_eq!(live_ids(&b), own, "{stage}");
-                assert_eq!(live_ids(&s), BTreeSet::from([mine.0]), "{stage}");
-                assert_eq!(s.snapshot().meta.my_tasks_name.as_deref(), Some("Mine"));
-                assert_clean(&dir);
-            }
-        }
-    }
-
     /// An account that only ever had Velvet 0.7's (schema 2) data: joining it
     /// is refused, and neither side changes.
     #[cfg(feature = "native")]
@@ -2796,12 +2149,7 @@ mod tests {
         old.sync(&k.config(false)).await.unwrap();
         let server = probe_remote(&k.config(false)).await.unwrap();
 
-        for mode in [
-            None,
-            Some(JoinMode::Merge),
-            Some(JoinMode::KeepRemote),
-            Some(JoinMode::KeepLocal),
-        ] {
+        for mode in [None, Some(JoinMode::Merge), Some(JoinMode::KeepRemote)] {
             let (dir, b) = device(true).await;
             if mode.is_some() {
                 add(&b, "mine").await;
@@ -4018,9 +3366,7 @@ mod wasm_tests {
         let e = Engine::open_indexeddb(&name, cfg()).await.unwrap();
         e.exec(task("a")).await.unwrap();
         e.exec(task("b")).await.unwrap();
-        e.wipe(true).await.unwrap();
-        assert_eq!(e.snapshot().tasks.len(), 2, "keep_data rebuilds");
-        e.wipe(false).await.unwrap();
+        e.clear().await.unwrap();
         assert!(e.snapshot().tasks.is_empty());
         e.exec(task("c")).await.unwrap();
         drop(e);
@@ -4097,28 +3443,63 @@ mod wasm_tests {
         v
     }
 
-    #[wasm_bindgen_test]
-    async fn interrupted_indexeddb_wipe_is_restored_at_open() {
-        let name = format!("prio-wipe-crash-{}", uuid::Uuid::new_v4());
-        indexeddb_with_tasks(&name, &["a", "b"]).await;
-        // The wipe starts (backup written, main cleared) and the tab closes.
-        idb_wipe::begin(&name).await.unwrap();
-        // A second wipe must refuse while the first is unfinished.
-        assert!(idb_wipe::begin(&name).await.is_err());
-        // The next open puts the data back.
-        assert_eq!(indexeddb_titles(&name).await, ["a", "b"]);
-        // And the backup is gone: a new wipe can start.
-        idb_wipe::begin(&name).await.unwrap();
-        idb_wipe::rollback(&name).await.unwrap();
-        assert_eq!(indexeddb_titles(&name).await, ["a", "b"]);
+    /// Copies the database `name` as 0.14.0 did when it began a wipe; `flag`
+    /// until it was done.
+    async fn backup_of_0_14(name: &str, flag: bool) {
+        let factory = || idb::Factory::new().unwrap();
+        let main = factory().open(name, None).unwrap().await.unwrap();
+        let data = idb_wipe::dump(&main, None).await.unwrap();
+        main.close();
+        let stores: Vec<String> = data.iter().map(|(n, _)| n.clone()).collect();
+        let bak = format!("{name}-wipe-bak");
+        let mut req = factory().open(&bak, Some(1)).unwrap();
+        req.on_upgrade_needed(move |ev| {
+            use idb::event::DatabaseEvent;
+            let db = ev.database().unwrap();
+            for n in stores
+                .iter()
+                .map(String::as_str)
+                .chain(["velvet_wipe_flag"])
+            {
+                db.create_object_store(n, idb::ObjectStoreParams::new())
+                    .unwrap();
+            }
+        });
+        let bak = req.await.unwrap();
+        idb_wipe::fill(&bak, &data).await.unwrap();
+        if flag {
+            let (stores, mode) = (["velvet_wipe_flag"], idb::TransactionMode::ReadWrite);
+            let tx = bak.transaction(&stores, mode).unwrap();
+            let store = tx.object_store("velvet_wipe_flag").unwrap();
+            let key = wasm_bindgen::JsValue::from_str("pending");
+            store.put(&wasm_bindgen::JsValue::TRUE, Some(&key)).unwrap();
+            tx.await.unwrap();
+        }
+        bak.close();
     }
 
     #[wasm_bindgen_test]
-    async fn committed_indexeddb_wipe_is_not_restored() {
-        let name = format!("prio-wipe-commit-{}", uuid::Uuid::new_v4());
+    async fn a_wipe_that_0_14_didnt_finish_is_undone_at_open() {
+        let name = format!("velvet-wipe-crash-{}", uuid::Uuid::new_v4());
         indexeddb_with_tasks(&name, &["a", "b"]).await;
-        idb_wipe::begin(&name).await.unwrap();
-        idb_wipe::commit(&name).await.unwrap();
+        backup_of_0_14(&name, true).await;
+        // Before it cleared the main database, and after.
+        assert_eq!(indexeddb_titles(&name).await, ["a", "b"]);
+        backup_of_0_14(&name, true).await;
+        idb_wipe::clear(&name).await.unwrap();
+        assert_eq!(indexeddb_titles(&name).await, ["a", "b"]);
+        // And the backup is gone.
+        idb_wipe::clear(&name).await.unwrap();
+        assert!(indexeddb_titles(&name).await.is_empty());
+    }
+
+    /// It was done, only its backup was still there.
+    #[wasm_bindgen_test]
+    async fn a_wipe_that_0_14_finished_is_not_undone() {
+        let name = format!("velvet-wipe-commit-{}", uuid::Uuid::new_v4());
+        indexeddb_with_tasks(&name, &["a", "b"]).await;
+        backup_of_0_14(&name, false).await;
+        idb_wipe::clear(&name).await.unwrap();
         assert!(indexeddb_titles(&name).await.is_empty());
     }
 }

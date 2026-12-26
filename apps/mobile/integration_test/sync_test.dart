@@ -128,11 +128,6 @@ void main() {
   );
 
   _syncTest(
-    'create_join_local_modes: keep_local',
-    (tester) => joinWith(JoinModeDto.keepLocal, ['Phone local']),
-  );
-
-  _syncTest(
     'create_join_local_modes: keep_remote',
     (tester) => joinWith(JoinModeDto.keepRemote, ['CLI one', 'CLI two']),
   );

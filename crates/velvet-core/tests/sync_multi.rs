@@ -830,43 +830,6 @@ async fn keep_remote_discards_without_traces() {
 }
 
 #[tokio::test]
-async fn keep_local_replaces_account() {
-    let Some(srv) = spawn_velvet_server() else {
-        return;
-    };
-    let k = Account::new(&srv).await;
-    let (a, a_ids) = account_with_layout(&k).await;
-    let c = J::new(&k).await;
-    c.sync().await;
-    assert_eq!(c.ids(), ids_of(&a_ids));
-    let (b, _) = offline_device(&k).await;
-    b.run(Command::RenameList {
-        list: ListKey::MyTasks,
-        name: "Mine".into(),
-    })
-    .await;
-    let b_ids = b.ids();
-    let b_lists = b.live_list_records();
-    b.join(Some(JoinMode::KeepLocal), None).await.unwrap();
-    assert_eq!(b.ids(), b_ids);
-    for _ in 0..2 {
-        a.sync().await;
-        c.sync().await;
-    }
-    for d in [&a, &c, &b] {
-        assert_eq!(d.ids(), b_ids);
-        assert_eq!(d.live_list_records(), b_lists);
-        assert_eq!(d.my_tasks(), ("Mine".to_string(), SortMode::MyOrder));
-        assert_eq!(d.names(), b.names());
-    }
-    let remote = remote_uuids(&k).await;
-    for id in &a_ids {
-        // Hard deleted: the server no longer has the old records at all.
-        assert!(!remote.contains(&id.0));
-    }
-}
-
-#[tokio::test]
 async fn rejoin_same_account_is_plain_sync() {
     let Some(srv) = spawn_velvet_server() else {
         return;
@@ -1012,37 +975,6 @@ async fn device_on_x_pointed_at_y(x: &Account, y: &Account) -> (J, Vec<TaskId>) 
         },
         mine,
     )
-}
-
-#[tokio::test]
-async fn keep_local_after_switching_account_replaces_the_new_account() {
-    let Some(srv) = spawn_velvet_server() else {
-        return;
-    };
-    let (x, y) = (Account::new(&srv).await, Account::new(&srv).await);
-    let (yd, y_ids) = account_with_layout(&y).await;
-    let c = J::new(&y).await;
-    c.sync().await;
-    let (a, mine) = device_on_x_pointed_at_y(&x, &y).await;
-    assert!(a.check(Some(x.client_id)).await.ask);
-    a.join(Some(JoinMode::KeepLocal), Some(x.client_id))
-        .await
-        .unwrap();
-    assert_eq!(a.ids(), ids_of(&mine));
-    let remote = remote_uuids(&y).await;
-    for t in &mine {
-        assert!(remote.contains(&t.0));
-    }
-    for t in &y_ids {
-        assert!(!remote.contains(&t.0));
-    }
-    for _ in 0..2 {
-        yd.sync().await;
-        c.sync().await;
-    }
-    for d in [&yd, &c] {
-        assert_eq!(d.ids(), ids_of(&mine));
-    }
 }
 
 #[tokio::test]

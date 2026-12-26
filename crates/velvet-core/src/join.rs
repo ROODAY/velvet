@@ -3,11 +3,11 @@
 
 use crate::error::Result;
 use crate::index::Index;
-use crate::keys::{META_UUID, MODIFIED, decode_ts};
+use crate::keys::{META_UUID, ORDER, STATUS};
 use crate::model::{ListRecord, MetaRecord, TaskStatus};
 use crate::order::key_between;
-use crate::record::{Record, force_meta_fields, parse_record, write_list_fields};
-use crate::restore::{Renewed, renewed};
+use crate::record::{Record, parse_record};
+use crate::restore::{Device, Renewed, TaskMap, renewed};
 use crate::store::{Store, has_data};
 use crate::sync::{SyncConfig, map_sync_error};
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use taskchampion::server::Server;
 use taskchampion::storage::Storage;
 use taskchampion::storage::inmemory::InMemoryStorage;
-use taskchampion::{Operations, Replica, TaskData};
+use taskchampion::{Operation, Replica, TaskData};
 use uuid::Uuid;
 
 /// What to do with this device's own data when joining a key whose server
@@ -25,8 +25,6 @@ use uuid::Uuid;
 pub enum JoinMode {
     /// Keep both; the account's list order and My Tasks settings win.
     Merge,
-    /// Replace the account's data with this device's.
-    KeepLocal,
     /// Discard this device's data and take the account's.
     KeepRemote,
     /// Same tasks, new history (after a key rotation, or a move to another
@@ -39,8 +37,8 @@ pub enum JoinMode {
 
 /// The [`crate::VelvetError::HistoryMismatch`] message of a rejoin refused
 /// because the account holds other tasks: none of the tasks this device synced
-/// is in it, so the two aren't the same account's. Callers offer merge,
-/// keep-local or keep-server instead.
+/// is in it, so the two aren't the same account's. Callers offer merge or
+/// keep-server instead.
 pub const OTHER_TASKS: &str =
     "this account holds other tasks than the ones this device synced, so rejoining would mix them";
 
@@ -149,9 +147,6 @@ fn plain_map(data: &TaskData) -> HashMap<String, String> {
     data.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
-/// The local, store-only steps of a join. Each commits at most one batch of
-/// operations with no undo point, so a failure leaves nothing half-done and a
-/// repeat after a failed sync is harmless.
 impl<S: Storage> Store<S> {
     /// How many of this device's own (not on the server) records are live
     /// tasks, and whether they hold any data.
@@ -168,130 +163,75 @@ impl<S: Storage> Store<S> {
             .count();
         Ok((has_data(&own), tasks))
     }
+}
 
-    /// Merge: take the account's meta, drop this device's list records that
-    /// the account already has by name, and put the lists only this device
-    /// has after the account's last ordered list.
-    pub(crate) async fn merge_fixup(&mut self, remote: &RemoteSummary) -> Result<()> {
-        if let Some(meta) = &remote.meta {
-            self.write_meta(meta).await?;
-        }
-        let tz = self.tz();
-        let mut taken: HashSet<String> =
-            remote.list_entries.iter().map(|(n, _)| n.clone()).collect();
-        let mut last_order: Option<String> = remote
-            .list_entries
-            .iter()
-            .filter_map(|(_, o)| o.clone())
-            .max();
-        if let Some(meta) = &remote.meta {
-            // A list named like My Tasks is My Tasks (as in `views`).
-            taken.extend(meta.my_tasks_name.as_deref().and_then(norm));
-            last_order = last_order.max(meta.my_tasks_order.clone());
-        }
-        let own = self.own_records(&remote.record_uuids).await?;
-        let mut ops = Operations::new();
-        let mut kept: Vec<(ListRecord, TaskData)> = Vec::new();
-        for (uuid, mut data) in own {
-            let Record::List(list) = parse_record(uuid, &plain_map(&data), tz) else {
-                continue;
-            };
-            if list.deleted {
-                continue;
-            }
-            if norm(&list.name).is_none_or(|n| taken.contains(&n)) {
-                // Hard delete: the account's record stays the only one.
-                data.delete(&mut ops);
-            } else {
-                kept.push((list, data));
-            }
-        }
-        // Their current relative order, as the list views rank it.
-        kept.sort_by(|(a, _), (b, _)| {
-            (a.order.is_none(), &a.order, a.name.to_lowercase(), a.uuid).cmp(&(
-                b.order.is_none(),
-                &b.order,
-                b.name.to_lowercase(),
-                b.uuid,
-            ))
-        });
-        for (list, mut data) in kept {
+/// What of `device` goes along when it is merged into an account that holds
+/// `account`: not its settings, if the account has some, nor what was deleted
+/// here, nor lists that the account has by name. The other lists come after the
+/// account's.
+///
+/// Of a task that the account has too, the later change counts, as in any sync.
+/// A deletion only does if the account has it from this device (`arrived`, in an
+/// earlier try).
+pub(crate) fn to_merge(
+    mut device: Device,
+    account: &HashMap<Uuid, TaskMap>,
+    arrived: &HashSet<Uuid>,
+) -> Device {
+    let tz = chrono_tz::UTC;
+    let remote = summarize(account.iter().map(|(uuid, map)| (*uuid, map.clone())));
+    if remote.meta.is_some() {
+        device.records.remove(&META_UUID);
+    }
+    let own = |uuid: &Uuid| !account.contains_key(uuid);
+    device.records.retain(|uuid, map| {
+        let deleted = map.get(STATUS).is_some_and(|s| s == "deleted");
+        !deleted || (!own(uuid) && arrived.contains(uuid))
+    });
+
+    let mut taken: HashSet<String> = remote.list_entries.iter().map(|(n, _)| n.clone()).collect();
+    let orders = remote.list_entries.iter().filter_map(|(_, o)| o.clone());
+    let mut last_order: Option<String> = orders.max();
+    if let Some(meta) = &remote.meta {
+        // A list named like My Tasks is My Tasks (as in `views`).
+        taken.extend(meta.my_tasks_name.as_deref().and_then(norm));
+        last_order = last_order.max(meta.my_tasks_order.clone());
+    }
+    let own_lists = device.records.iter().filter(|(uuid, _)| own(uuid));
+    let mut lists: Vec<ListRecord> = own_lists
+        .filter_map(|(uuid, map)| match parse_record(*uuid, map, tz) {
+            Record::List(list) => Some(list),
+            _ => None,
+        })
+        .collect();
+    // Their current relative order, as the list views rank it.
+    lists.sort_by_cached_key(|l| {
+        (
+            l.order.is_none(),
+            l.order.clone(),
+            l.name.to_lowercase(),
+            l.uuid,
+        )
+    });
+    for list in lists {
+        if norm(&list.name).is_none_or(|n| taken.contains(&n)) {
+            device.records.remove(&list.uuid);
+        } else if let Some(map) = device.records.get_mut(&list.uuid) {
             let order = key_between(last_order.as_deref(), None);
-            let mut updated = list.clone();
-            updated.order = Some(order.clone());
-            write_list_fields(&mut data, &updated, Some(&list), &mut ops);
+            map.insert(ORDER.into(), order.clone());
             last_order = Some(order);
         }
-        self.commit(ops).await
     }
 
-    /// Keep-local: makes this store hold exactly `recs` (this device's
-    /// records, exported before the wipe) and writes `meta` with fresh
-    /// timestamps. The store has just pulled the account's records, so every
-    /// record that is not in `recs` is hard-deleted (a `Delete` of a record
-    /// this replica holds wins over the server's Updates; of one it does not
-    /// hold it would not, which is why keep-local pulls first). Records in
-    /// both are made equal to `recs`. One commit, no undo point.
-    pub(crate) async fn replace_all_with(
-        &mut self,
-        recs: Vec<(Uuid, HashMap<String, String>)>,
-        meta: &MetaRecord,
-    ) -> Result<()> {
-        let mut want: HashMap<Uuid, HashMap<String, String>> = recs
-            .into_iter()
-            .filter(|(uuid, _)| *uuid != META_UUID)
-            .collect();
-        let mut ops = Operations::new();
-        let mut uuids: Vec<Uuid> = self.all_data().await?.into_keys().collect();
-        uuids.sort();
-        for uuid in uuids {
-            if uuid == META_UUID {
-                continue;
-            }
-            let Some(mut data) = self.load_data(uuid).await? else {
-                continue;
-            };
-            match want.remove(&uuid) {
-                None => data.delete(&mut ops),
-                Some(mut props) => {
-                    // `modified` never moves back: the later of the two is
-                    // kept (or the commit stamps now).
-                    let exported = props.remove(MODIFIED);
-                    let stale: Vec<String> = data
-                        .iter()
-                        .map(|(k, _)| k.clone())
-                        .filter(|k| k != MODIFIED && !props.contains_key(k))
-                        .collect();
-                    for k in stale {
-                        data.update(k, None, &mut ops);
-                    }
-                    for (k, v) in props {
-                        if data.get(&k) != Some(v.as_str()) {
-                            data.update(k, Some(v), &mut ops);
-                        }
-                    }
-                    let secs = |v: Option<&str>| v.and_then(decode_ts).map(|t| t.timestamp());
-                    if let Some(exported) = exported
-                        && secs(Some(&exported)) > secs(data.get(MODIFIED))
-                    {
-                        data.update(MODIFIED, Some(exported), &mut ops);
-                    }
-                }
-            }
-        }
-        for (uuid, props) in want {
-            let mut data = TaskData::create(uuid, &mut ops);
-            for (k, v) in props {
-                data.update(k, Some(v), &mut ops);
-            }
-        }
-        let mut data = match self.load_data(META_UUID).await? {
-            Some(existing) => existing,
-            None => TaskData::create(META_UUID, &mut ops),
-        };
-        force_meta_fields(&mut data, meta, &mut ops);
-        self.commit(ops).await
-    }
+    // Both sides are kept, so what the account doesn't have is new to it, also
+    // if it was removed there once; and nothing is removed from the account.
+    device
+        .unsynced
+        .retain(|op| !matches!(op, Operation::Delete { .. }));
+    let new = device.records.keys().filter(|uuid| own(uuid));
+    let new = new.map(|uuid| Operation::Create { uuid: *uuid });
+    device.unsynced.extend(new);
+    device
 }
 
 #[cfg(test)]
@@ -317,39 +257,6 @@ mod tests {
             priority: None,
             tags: vec![],
         }
-    }
-
-    #[tokio::test]
-    async fn replace_all_never_moves_modified_back() {
-        let mut s = mem_store(TZ).await;
-        let a = s.add_task(new_task("a")).await.unwrap();
-        let b = s.add_task(new_task("b")).await.unwrap();
-        let mut recs = s.export_all().await.unwrap();
-        let ts = |s: &str| (MODIFIED.to_string(), s.to_string());
-        // Here: `a` changed later than the export, `b` earlier.
-        let set = |uuid: Uuid, v: &str| (uuid, HashMap::from([ts(v)]));
-        s.import_as_new(vec![set(a.0, "4000000000"), set(b.0, "1000")])
-            .await
-            .unwrap();
-        for (uuid, props) in &mut recs {
-            if *uuid == a.0 || *uuid == b.0 {
-                props.insert("description".into(), "kept".into());
-                props.insert(MODIFIED.into(), "3000".into());
-            }
-        }
-        s.replace_all_with(recs, &MetaRecord::default())
-            .await
-            .unwrap();
-        let modified = |data: Option<TaskData>| data.unwrap().get(MODIFIED).map(String::from);
-        assert_eq!(
-            modified(s.load_data(a.0).await.unwrap()).as_deref(),
-            Some("4000000000")
-        );
-        assert_eq!(
-            modified(s.load_data(b.0).await.unwrap()).as_deref(),
-            Some("3000")
-        );
-        assert_eq!(s.index().task(a).unwrap().title, "kept");
     }
 
     #[tokio::test]
@@ -404,15 +311,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn import_as_new_and_write_meta_leave_no_undo_point() {
-        let mut s = mem_store(TZ).await;
-        let id = s.add_task(new_task("a")).await.unwrap();
-        let exported = s.export_all().await.unwrap();
-        assert!(exported.iter().any(|(u, _)| *u == META_UUID));
+    async fn write_meta_leaves_no_undo_point() {
         let mut t = mem_store(TZ).await;
-        t.import_as_new(exported).await.unwrap();
-        assert!(t.index().tasks.contains_key(&id));
-        assert!(!t.undo().await.unwrap(), "import is not undoable");
         let before = t.num_local_operations().await.unwrap();
         t.write_meta(&crate::MetaRecord::default()).await.unwrap();
         assert!(
@@ -420,47 +320,5 @@ mod tests {
             "unchanged meta values are still rewritten"
         );
         assert!(!t.undo().await.unwrap());
-    }
-
-    #[cfg(feature = "native")]
-    #[tokio::test]
-    async fn merge_fixup_is_repeatable_after_a_failed_sync() {
-        let Some(srv) = crate::test_support::spawn_velvet_server() else {
-            return;
-        };
-        let k = crate::test_support::Account::new(&srv).await;
-        let mut a = mem_store(TZ).await;
-        a.create_list("Work").await.unwrap();
-        a.create_list("Errands").await.unwrap();
-        a.sync(&k.config(false)).await.unwrap();
-
-        let mut b = mem_store(TZ).await;
-        b.create_list("work").await.unwrap();
-        b.create_list("Home").await.unwrap();
-        let remote = probe_remote(&k.config(false)).await.unwrap();
-        b.merge_fixup(&remote).await.unwrap();
-        // The sync step fails.
-        let mut dead = k.clone();
-        dead.server = crate::sync::ServerUrl::parse("http://127.0.0.1:9").unwrap();
-        assert!(b.sync(&dead.config(false)).await.is_err());
-        let after_first = b.index().clone();
-        // Retrying the fix-up changes no data (the meta is rewritten with the same values); then the sync succeeds.
-        let remote = probe_remote(&k.config(false)).await.unwrap();
-        b.merge_fixup(&remote).await.unwrap();
-        assert_eq!(*b.index(), after_first);
-        b.sync(&k.config(false)).await.unwrap();
-        a.sync(&k.config(false)).await.unwrap();
-        let names = |s: &crate::store::Store<_>| -> Vec<String> {
-            crate::views::lists(
-                s.index(),
-                crate::test_support::today(),
-                crate::test_support::now(),
-            )
-            .into_iter()
-            .map(|l| l.name)
-            .collect()
-        };
-        assert_eq!(names(&a), ["My Tasks", "Work", "Errands", "Home"]);
-        assert_eq!(names(&b), names(&a));
     }
 }

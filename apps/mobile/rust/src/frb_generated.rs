@@ -2824,9 +2824,8 @@ impl SseDecode for crate::api::types::JoinModeDto {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
             0 => crate::api::types::JoinModeDto::Merge,
-            1 => crate::api::types::JoinModeDto::KeepLocal,
-            2 => crate::api::types::JoinModeDto::KeepRemote,
-            3 => crate::api::types::JoinModeDto::Rejoin,
+            1 => crate::api::types::JoinModeDto::KeepRemote,
+            2 => crate::api::types::JoinModeDto::Rejoin,
             _ => unreachable!("Invalid variant for JoinModeDto: {}", inner),
         };
     }
@@ -4655,9 +4654,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::JoinModeDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
             Self::Merge => 0.into_dart(),
-            Self::KeepLocal => 1.into_dart(),
-            Self::KeepRemote => 2.into_dart(),
-            Self::Rejoin => 3.into_dart(),
+            Self::KeepRemote => 1.into_dart(),
+            Self::Rejoin => 2.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -6202,9 +6200,8 @@ impl SseEncode for crate::api::types::JoinModeDto {
         <i32>::sse_encode(
             match self {
                 crate::api::types::JoinModeDto::Merge => 0,
-                crate::api::types::JoinModeDto::KeepLocal => 1,
-                crate::api::types::JoinModeDto::KeepRemote => 2,
-                crate::api::types::JoinModeDto::Rejoin => 3,
+                crate::api::types::JoinModeDto::KeepRemote => 1,
+                crate::api::types::JoinModeDto::Rejoin => 2,
                 _ => {
                     unimplemented!("");
                 }

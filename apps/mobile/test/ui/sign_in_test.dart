@@ -330,15 +330,7 @@ void main() {
 
     expect(find.text("Add this device's changes"), findsOneWidget);
     expect(find.text('Merge'), findsOneWidget);
-    expect(find.text("Keep this device's tasks"), findsOneWidget);
     expect(find.text("Keep the server's tasks"), findsOneWidget);
-    // Keep this device's tasks asks first; cancelling keeps the question.
-    await _tapText(tester, "Keep this device's tasks");
-    await _tapText(tester, 'Continue');
-    expect(find.text('Replace the tasks on the server?'), findsOneWidget);
-    await _tapText(tester, 'Cancel');
-    expect(find.text('Replace the tasks on the server?'), findsNothing);
-    expect(engine.callsTo('joinSession'), isEmpty);
 
     await _tapText(tester, "Add this device's changes");
     await _tapText(tester, 'Continue');

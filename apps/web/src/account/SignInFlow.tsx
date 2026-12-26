@@ -56,7 +56,6 @@ function BusyStatus({ text }: { text: string }) {
 
 export const CHOICES: { mode: JoinMode; label: string; help: string }[] = [
   { mode: "Merge", label: "Merge", help: "Keep both. Lists with the same name are combined." },
-  { mode: "KeepLocal", label: "Keep this device's tasks", help: "Replace the tasks on the server with this device's. Your other devices will lose their tasks the next time they sync." },
   { mode: "KeepRemote", label: "Keep the server's tasks", help: "Remove this device's tasks and use the ones from the server." },
 ];
 
@@ -639,15 +638,10 @@ function QuestionStep({
 }: Omit<StepProps, "buttons" | "status"> & { status(text: string): React.ReactNode; rejoin: boolean; recommendRejoin: boolean; onCancel(): void; onChoose(mode: JoinMode): void }) {
   const choices = rejoin ? [{ ...REJOIN, label: recommendRejoin ? `${REJOIN.label} (recommended)` : REJOIN.label }, ...CHOICES] : CHOICES;
   const [choice, setChoice] = useState<JoinMode>(rejoin && recommendRejoin ? "Rejoin" : "Merge");
-  const [confirmingKeepLocal, setConfirmingKeepLocal] = useState(false);
-  const choose = () => {
-    if (choice === "KeepLocal") setConfirmingKeepLocal(true);
-    else onChoose(choice);
-  };
   return (
     <>
       <Typography>This account already has tasks.</Typography>
-      <Dialog open={!confirmingKeepLocal} onClose={busy ? undefined : onCancel} maxWidth="xs" fullWidth aria-labelledby="join-question-title">
+      <Dialog open onClose={busy ? undefined : onCancel} maxWidth="xs" fullWidth aria-labelledby="join-question-title">
         <DialogTitle id="join-question-title">This account already has tasks. What should happen to the tasks on this device?</DialogTitle>
         <DialogContent>
           <FormControl>
@@ -671,30 +665,18 @@ function QuestionStep({
               ))}
             </RadioGroup>
           </FormControl>
-          {status(choice === "KeepLocal" ? "Uploading this device's tasks… This can take a few seconds for a large account." : "Downloading your tasks… This can take a few seconds for a large account.")}
+          {status("Downloading your tasks… This can take a few seconds for a large account.")}
           {error}
         </DialogContent>
         <DialogActions>
           <Button onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button variant="contained" disabled={busy} onClick={choose}>
+          <Button variant="contained" disabled={busy} onClick={() => onChoose(choice)}>
             Continue
           </Button>
         </DialogActions>
       </Dialog>
-      <ConfirmDialog
-        open={confirmingKeepLocal}
-        title="Replace the tasks on the server?"
-        message="The tasks on the server will be removed and replaced with this device's. Your other devices will lose their tasks the next time they sync."
-        confirmLabel="Replace server tasks"
-        destructive
-        onConfirm={() => {
-          setConfirmingKeepLocal(false);
-          onChoose("KeepLocal");
-        }}
-        onClose={() => setConfirmingKeepLocal(false)}
-      />
     </>
   );
 }

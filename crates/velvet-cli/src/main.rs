@@ -231,14 +231,11 @@ enum Cmd {
         #[arg(long)]
         device_name: Option<String>,
         /// Upload this device's tasks to an account with no tasks on this server.
-        #[arg(long, conflicts_with_all = ["merge", "keep_local", "keep_server", "rejoin"])]
+        #[arg(long, conflicts_with_all = ["merge", "keep_server", "rejoin"])]
         upload: bool,
         /// Keep both sides' tasks.
-        #[arg(long, conflicts_with_all = ["keep_local", "keep_server", "rejoin"])]
-        merge: bool,
-        /// Replace the tasks on the server and your other devices with this device's.
         #[arg(long, conflicts_with_all = ["keep_server", "rejoin"])]
-        keep_local: bool,
+        merge: bool,
         /// Discard this device's tasks and take the server's.
         #[arg(long, conflicts_with = "rejoin")]
         keep_server: bool,
@@ -252,7 +249,7 @@ enum Cmd {
         add_local_tasks: bool,
         /// Another account than this device's last: remove this device's tasks
         /// first, without asking.
-        #[arg(long, conflicts_with_all = ["upload", "merge", "keep_local", "rejoin"])]
+        #[arg(long, conflicts_with_all = ["upload", "merge", "rejoin"])]
         remove_local_tasks: bool,
     },
     /// Sign out: revokes this device's session. The tasks and the key stay,
@@ -276,11 +273,8 @@ enum Cmd {
         #[arg(long)]
         device_name: Option<String>,
         /// Keep both sides' tasks.
-        #[arg(long, conflicts_with_all = ["keep_local", "keep_server", "rejoin"])]
-        merge: bool,
-        /// Replace the tasks on the server and your other devices with this device's.
         #[arg(long, conflicts_with_all = ["keep_server", "rejoin"])]
-        keep_local: bool,
+        merge: bool,
         /// Discard this device's tasks and take the server's.
         #[arg(long, conflicts_with = "rejoin")]
         keep_server: bool,
@@ -294,7 +288,7 @@ enum Cmd {
         add_local_tasks: bool,
         /// Another account than this device's last: remove this device's tasks
         /// first, without asking.
-        #[arg(long, conflicts_with_all = ["merge", "keep_local", "rejoin"])]
+        #[arg(long, conflicts_with_all = ["merge", "rejoin"])]
         remove_local_tasks: bool,
     },
     /// Show a pairing code for setting up another device (`velvet join`
@@ -987,7 +981,6 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             device_name,
             upload,
             merge,
-            keep_local,
             keep_server,
             rejoin,
             add_local_tasks,
@@ -997,8 +990,6 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 Some(LoginMode::Upload)
             } else if merge {
                 Some(LoginMode::Join(JoinMode::Merge))
-            } else if keep_local {
-                Some(LoginMode::Join(JoinMode::KeepLocal))
             } else if keep_server {
                 Some(LoginMode::Join(JoinMode::KeepRemote))
             } else if rejoin {
@@ -1022,7 +1013,6 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             code,
             device_name,
             merge,
-            keep_local,
             keep_server,
             rejoin,
             add_local_tasks,
@@ -1030,8 +1020,6 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
         } => {
             let mode = if merge {
                 Some(JoinMode::Merge)
-            } else if keep_local {
-                Some(JoinMode::KeepLocal)
             } else if keep_server {
                 Some(JoinMode::KeepRemote)
             } else if rejoin {

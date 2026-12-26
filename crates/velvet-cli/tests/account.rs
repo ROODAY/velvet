@@ -356,7 +356,6 @@ fn login_to_a_recreated_account_asks_instead_of_rejoining() {
         assert!(
             err.contains("holds other tasks")
                 && err.contains("--merge")
-                && err.contains("--keep-local")
                 && err.contains("--keep-server")
                 && !err.contains("(recommended)")
                 && !err.contains("added after the key change"),
@@ -2191,7 +2190,7 @@ fn remove_local_tasks_flag_clears_then_signs_in() {
 #[test]
 fn remove_local_tasks_excludes_the_flags_that_keep_them() {
     let d = tempfile::tempdir().unwrap();
-    for other in ["--upload", "--merge", "--keep-local", "--rejoin"] {
+    for other in ["--upload", "--merge", "--rejoin"] {
         let out = run(
             d.path(),
             &[
@@ -2210,7 +2209,7 @@ fn remove_local_tasks_excludes_the_flags_that_keep_them() {
             out.all()
         );
     }
-    for other in ["--merge", "--keep-local", "--rejoin"] {
+    for other in ["--merge", "--rejoin"] {
         let out = run(d.path(), &["join", "x", REMOVE_FLAG, other], "");
         assert_ne!(out.code, 0, "{other}");
         assert!(

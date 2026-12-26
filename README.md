@@ -81,7 +81,7 @@ velvet sync
 velvet show
 ```
 
-Or skip the typing: run `velvet pair` on a signed-in device, then `velvet join` on the new one and paste the code. The code carries your key and works once, for 10 minutes. If both the account and this device already have tasks, `velvet login` and `velvet join` ask how to combine them (`--rejoin`, `--merge`, `--keep-local` or `--keep-server`). If this device last synced with a different account, they first ask what to do with its tasks (add them to the new account, remove them from this device, or cancel); without a terminal, pass `--add-local-tasks` or `--remove-local-tasks`, or the command refuses before anything is uploaded.
+Or skip the typing: run `velvet pair` on a signed-in device, then `velvet join` on the new one and paste the code. The code carries your key and works once, for 10 minutes. If both the account and this device already have tasks, `velvet login` and `velvet join` ask how to combine them (`--rejoin`, `--merge` or `--keep-server`). If this device last synced with a different account, they first ask what to do with its tasks (add them to the new account, remove them from this device, or cancel); without a terminal, pass `--add-local-tasks` or `--remove-local-tasks`, or the command refuses before anything is uploaded.
 
 | Command | What it does |
 |---|---|

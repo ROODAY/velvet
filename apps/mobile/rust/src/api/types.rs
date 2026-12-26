@@ -1316,7 +1316,6 @@ impl TryFrom<CommandOutputDto> for CommandOutput {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum JoinModeDto {
     Merge,
-    KeepLocal,
     KeepRemote,
     /// Same tasks, new history (after a key rotation): see `JoinMode::Rejoin`.
     Rejoin,
@@ -1326,7 +1325,6 @@ impl From<JoinModeDto> for core::join::JoinMode {
     fn from(m: JoinModeDto) -> Self {
         match m {
             JoinModeDto::Merge => core::join::JoinMode::Merge,
-            JoinModeDto::KeepLocal => core::join::JoinMode::KeepLocal,
             JoinModeDto::KeepRemote => core::join::JoinMode::KeepRemote,
             JoinModeDto::Rejoin => core::join::JoinMode::Rejoin,
         }

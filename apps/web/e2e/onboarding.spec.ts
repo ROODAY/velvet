@@ -472,7 +472,6 @@ test("join with data on both sides asks, and merge keeps both", async ({ freshPa
     const q = question(b);
     await expect(q).toBeVisible();
     await expect(q.getByText("Keep both. Lists with the same name are combined.")).toBeVisible();
-    await expect(q.getByText("Replace the tasks on the server with this device's. Your other devices will lose their tasks the next time they sync.")).toBeVisible();
     await expect(q.getByText("Remove this device's tasks and use the ones from the server.")).toBeVisible();
     // This browser never synced: there are no changes of its own to add onto the account's.
     await expect(q.getByRole("radio", { name: /^Add this device's changes/ })).toHaveCount(0);
@@ -503,37 +502,6 @@ test("join: keep the server's tasks", async ({ freshPage: a }) => {
     await expect(exactTitle(b, "Task B")).toHaveCount(0);
     // The join's tasks show before the sign-in stores its session (last).
     await expect.poll(() => account(b)).toMatchObject({ email, signedIn: true });
-  } finally {
-    await b.context().close();
-  }
-});
-
-test("join: keep this device's tasks needs a second confirmation", async ({ freshPage: a }) => {
-  const { email, password } = await accountWithTask(a);
-  const words = await wordsOf(a, password);
-  const b = await localBrowser(a, "Task B");
-  try {
-    const dialog = await signInFromSettings(b, email, words);
-    const q = question(b);
-    await q.getByRole("radio", { name: /^Keep this device's tasks/ }).check();
-    await q.getByRole("button", { name: "Continue" }).click();
-    const confirm = b.getByRole("dialog", { name: "Replace the tasks on the server?" });
-    await expect(confirm).toBeVisible();
-    // Backing out of the confirmation stores nothing.
-    await confirm.getByRole("button", { name: "Cancel" }).click();
-    expect(await deviceMode(b)).toBe("local");
-    expect(await account(b)).toBeNull();
-    await expect(q).toBeVisible();
-    await q.getByRole("button", { name: "Continue" }).click();
-    await confirm.getByRole("button", { name: "Replace server tasks" }).click();
-    await expect(dialog.getByText(`Signed in as ${email}`, { exact: false })).toBeVisible({ timeout: 15_000 });
-    await dialog.getByRole("button", { name: "Close" }).click();
-    await expect(exactTitle(b, "Task B")).toBeVisible();
-    await expect(exactTitle(b, "From A")).toHaveCount(0);
-    // A loses its task at its next sync.
-    await sync(a);
-    await expect(exactTitle(a, "From A")).toHaveCount(0);
-    await expect(exactTitle(a, "Task B")).toBeVisible();
   } finally {
     await b.context().close();
   }

@@ -36,12 +36,13 @@
 //! An account without tasks is filled in the same way, by a copy
 //! ([`crate::store::Store`]'s `upload`). What it sends begins with an id
 //! ([`signed`]) that the device noted before, so that it knows its own part
-//! again if it had to stop ([`begun_by`]).
+//! again if it had to stop ([`begun_by`]). A merge into another account with
+//! tasks works like that too ([`missing`]).
 
 use crate::error::{Result, VelvetError};
 use crate::keys::{
-    ACCOUNT_PREFIX, END, ENTRY, META_UUID, MODIFIED, SCHEMA, SCHEMA_VERSION, STATUS, decode_ts,
-    encode_ts,
+    ACCOUNT_PREFIX, END, ENTRY, KIND, KIND_LIST, META_UUID, MODIFIED, SCHEMA, SCHEMA_VERSION,
+    STATUS, decode_ts, encode_ts,
 };
 use crate::store::journal::{Did, Entry, Journal};
 use crate::sync::{is_gone, is_not_sealed, is_unknown, key_error, map_sync_error};
@@ -139,6 +140,21 @@ impl History {
         version.is_nil() || self.versions.iter().any(|(id, _)| *id == version)
     }
 
+    /// What was put there by `upload` ([`signed`]), or later.
+    pub(crate) fn created_since(&self, upload: Uuid) -> HashSet<Uuid> {
+        let created = |ops: &[Op]| -> HashSet<Uuid> {
+            let ids = ops.iter().filter_map(|op| match op {
+                Op::Create { uuid } => Some(*uuid),
+                _ => None,
+            });
+            ids.collect()
+        };
+        let all = self.versions.iter().map(|(_, ops)| created(ops));
+        all.skip_while(|ids| !ids.contains(&upload))
+            .flatten()
+            .collect()
+    }
+
     /// Who put the first tasks or lists there. `upload`: this device's.
     pub(crate) fn begun_by(&self, upload: Option<Uuid>) -> Begun {
         for (_, ops) in &self.versions {
@@ -185,8 +201,12 @@ pub(crate) fn signed(id: Uuid, ops: Vec<Operation>) -> Vec<Operation> {
 /// Reads the server's whole history, for a sync.
 pub(crate) async fn fetch(server: &mut dyn Server) -> Result<History> {
     let mut history = History::default();
-    let read = fetch_more(server, &mut history).await;
-    as_a_sync_says(read).map(|()| history)
+    fetch_new(server, &mut history).await.map(|()| history)
+}
+
+/// Reads what the server has after `history`, for a sync.
+pub(crate) async fn fetch_new(server: &mut dyn Server, history: &mut History) -> Result<()> {
+    as_a_sync_says(fetch_more(server, history).await)
 }
 
 /// [`History::begun_by`], reading no more than that takes.
@@ -779,6 +799,22 @@ pub(crate) fn note_renewed(ops: &mut Vec<Operation>, renewed: &[Renewed]) {
         let set = "x".to_string();
         ops.push(update(META_UUID, &property, None, Some(&set), Utc::now()));
     }
+}
+
+/// What the account lacks of `device` ([`crate::join::to_merge`]), as changes
+/// with the times they were made at.
+pub(crate) fn missing(device: &Device, history: &History) -> Result<Vec<Operation>> {
+    let mut give = plan(device, history, true)?.unwrap_or_default().give;
+    // The rest is about what isn't here: deleted on this device, or left out.
+    give.retain(|op| {
+        op.get_uuid()
+            .is_some_and(|id| device.records.contains_key(&id))
+    });
+    // The lists first. If only a part arrives, the tasks in a list would count
+    // as the account having it, and its own record would be left out.
+    let is_list = |id: &Uuid| device.records[id].get(KIND).is_some_and(|k| k == KIND_LIST);
+    give.sort_by_key(|op| !op.get_uuid().is_some_and(|id| is_list(&id)));
+    Ok(give)
 }
 
 /// All that this device has, as changes with the times they were made at, for

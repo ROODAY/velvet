@@ -990,7 +990,8 @@ fn capitalized(s: &str) -> String {
         .unwrap_or_default()
 }
 
-const OTHER_CHOICES: &str = "--merge (keeps both sides' tasks), --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)";
+const OTHER_CHOICES: &str =
+    "--merge (keeps both sides' tasks) or --keep-server (discards this device's tasks)";
 
 /// The question after a rejoin was refused because the account holds none
 /// of the tasks this device synced (another account, or this one deleted
@@ -1016,7 +1017,7 @@ fn add_to_account_question(paired: bool) -> String {
         "rerun `velvet login`"
     };
     format!(
-        "This account already has tasks: {rerun} with --add-local-tasks and --merge (keeps both sides' tasks) or --keep-local (replaces the tasks on the server and your other devices), or with --remove-local-tasks (removes this device's tasks)."
+        "This account already has tasks: {rerun} with --add-local-tasks and --merge (keeps both sides' tasks), or with --remove-local-tasks (removes this device's tasks)."
     )
 }
 
@@ -2423,9 +2424,7 @@ mod tests {
                 q.contains("--rejoin (same tasks under a new key: keeps this device's changes)"),
                 "{q}"
             );
-            assert!(
-                q.contains("--merge") && q.contains("--keep-local") && q.contains("--keep-server")
-            );
+            assert!(q.contains("--merge") && q.contains("--keep-server"));
             assert_eq!(q.contains("(recommended)"), recommend, "{q}");
         }
     }

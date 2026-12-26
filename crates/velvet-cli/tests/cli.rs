@@ -392,8 +392,8 @@ fn join_flags_are_mutually_exclusive() {
     let a = tempfile::tempdir().unwrap();
     let key = "velvettasks://pair?server=x";
     for pair in [
-        ["--merge", "--keep-local"],
-        ["--keep-local", "--keep-server"],
+        ["--merge", "--rejoin"],
+        ["--rejoin", "--keep-server"],
         ["--merge", "--keep-server"],
     ] {
         let err = fail(a.path(), &["join", key, pair[0], pair[1]]);
