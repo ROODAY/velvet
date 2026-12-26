@@ -166,7 +166,9 @@ mod tests {
     use crate::keys::META_UUID;
     use crate::model::{ListKey, NewTask, SortMode};
     use crate::store::Store;
-    use crate::test_support::{Account, mem_store, spawn_velvet_server};
+    use crate::test_support::mem_store;
+    #[cfg(feature = "native")]
+    use crate::test_support::{Account, spawn_velvet_server};
     use serde_json::{Value, json};
     use std::collections::HashMap;
     use taskchampion::Operation;
@@ -349,6 +351,7 @@ mod tests {
         assert!(err.contains("already has tasks or lists"), "{err}");
     }
 
+    #[cfg(feature = "native")]
     #[tokio::test]
     async fn restore_refuses_a_device_that_synced() {
         let Some(srv) = spawn_velvet_server() else {
