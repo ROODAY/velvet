@@ -6,8 +6,8 @@ use super::undo::Step;
 use crate::current;
 use crate::error::{Result, VelvetError};
 use crate::keys::{
-    DEP_PREFIX, DEPENDS, ITER, ITER_TYPE, NAG_MAX, NAG_MIN, SCHEDULED, SERIES_END, START, STATUS,
-    STATUS_ITERATIVE, encode_when, valid_nag,
+    ALLDAY, DEP_PREFIX, DEPENDS, ITER, ITER_TYPE, NAG_MAX, NAG_MIN, SCHEDULED, SERIES_END, START,
+    STATUS, STATUS_ITERATIVE, encode_when, valid_nag,
 };
 use crate::model::*;
 use crate::order::key_between;
@@ -206,6 +206,9 @@ impl<S: Storage> Store<S> {
         let mut map: HashMap<String, String> =
             data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         move_dates(&mut map, days, self.tz);
+        if data.has(ALLDAY) && !map.contains_key(ALLDAY) {
+            data.update(ALLDAY, None, ops);
+        }
         for (k, v) in map {
             if data.get(&k) != Some(v.as_str()) {
                 data.update(k, Some(v), ops);

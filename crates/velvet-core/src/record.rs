@@ -3,6 +3,7 @@
 use crate::keys::*;
 use crate::model::*;
 use crate::tags::{alphabetical, tag_key, tag_name};
+use crate::timed;
 use chrono::DateTime;
 use chrono_tz::Tz;
 use std::collections::HashMap;
@@ -108,7 +109,7 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         },
         parent: task_id(data, PARENT),
         order,
-        when: decode_when(nonempty(data, SCHEDULED), nonempty(data, ALLDAY), tz),
+        when: timed::decode(nonempty(data, SCHEDULED), nonempty(data, ALLDAY), tz),
         deadline: decode_deadline(nonempty(data, DUE), nonempty(data, DEADLINE), tz),
         starred_at,
         status,
@@ -141,7 +142,7 @@ fn some_nonempty(s: &str) -> Option<String> {
 fn task_fields(r: &TaskRecord, tz: Tz) -> Fields {
     let (scheduled, allday) = match &r.when {
         Some(d) => {
-            let (scheduled, allday) = encode_when(d, tz);
+            let (scheduled, allday) = timed::encode(d, tz);
             (Some(scheduled), allday)
         }
         None => (None, None),
@@ -664,7 +665,10 @@ mod tests {
         write_task_fields(&mut d, &rec, None, LA, &mut ops);
         let mut keys: Vec<_> = d.properties().cloned().collect();
         keys.sort();
-        assert_eq!(keys, ["description", "scheduled", "status"]);
+        assert_eq!(
+            keys,
+            ["description", "scheduled", "status", "velvet_allday"]
+        );
         assert_eq!(parse_record(u(1), &to_map(&d), LA), Record::Task(rec));
     }
 
