@@ -1039,34 +1039,31 @@ void main() {
       );
     });
 
-    test('add_local_continues_the_usual_path', () async {
-      final f = await fakes(prefs: synced(), local: true, uid: uidB, ask: true);
-      await f.signIn.login(server, email, 'pw');
-      expect(
-        await f.signIn.continueWith(SignInChoice.addLocal),
-        const KeyStep(false),
-      );
-      expect(
-        await f.signIn.key(key),
-        const QuestionStep(recommendRejoin: false, rejoin: true),
-      );
-      expect(f.log, isNot(contains('clear')));
-    });
+    // The account has tasks: a join without a mode is refused.
+    final chooseJoin = err('invalid_input', 'x', 'choose_join');
 
-    test('add_local to another account on the same server does not recommend '
-        'rejoin', () async {
-      final f = await fakes(
-        prefs: synced({'serverUrl': server}),
-        local: true,
-        uid: uidB,
-        ask: true,
-      );
-      await f.signIn.login(server, email, 'pw');
-      await f.signIn.continueWith(SignInChoice.addLocal);
-      expect(
-        await f.signIn.key(key),
-        const QuestionStep(recommendRejoin: false, rejoin: true),
-      );
+    test('add_local merges without another question', () async {
+      // On another server, and on the same one.
+      for (final on in ['https://elsewhere.example/sync', server]) {
+        final f = await fakes(
+          prefs: synced({'serverUrl': on}),
+          local: true,
+          uid: uidB,
+          ask: true,
+        );
+        f.engine.fail('joinSession', chooseJoin);
+        await f.signIn.login(server, email, 'pw');
+        expect(
+          await f.signIn.continueWith(SignInChoice.addLocal),
+          const KeyStep(false),
+        );
+        expect(await f.signIn.key(key), done0);
+        expect(f.log, isNot(contains('clear')));
+        expect(
+          f.log.where((l) => l.startsWith('join')).last,
+          contains('merge'),
+        );
+      }
     });
 
     test('remove_local_clears_before_joining', () async {
@@ -1203,14 +1200,12 @@ void main() {
 
     test("a pairing code's key survives the question", () async {
       final f = await fakes(prefs: synced(), local: true, uid: uidB, ask: true);
+      f.engine.fail('joinSession', chooseJoin);
       expect(
         await f.signIn.redeemCode('velvettasks://pair?x'),
         isA<OtherAccountStep>(),
       );
-      expect(
-        await f.signIn.continueWith(SignInChoice.addLocal),
-        const QuestionStep(recommendRejoin: false, rejoin: true),
-      );
+      expect(await f.signIn.continueWith(SignInChoice.addLocal), done0);
     });
 
     test(

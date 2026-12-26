@@ -370,15 +370,14 @@ export function createSignIn(deps: SignInDeps) {
     return last !== null && (await s.get("server")) === p.server;
   }
 
-  /** Whether this device likely holds the account's own tasks under an older key: not when they are another account's ("Add them"). */
-  const recommendRejoin = async (p: Pending, last: string | null) => p.removeLocal === undefined && (await syncedHere(p, last));
-
   /** Rule 6: how this device's tasks meet the account's, when nothing was chosen. */
   async function mode(p: Pending): Promise<SignInStep> {
     const id = p.signed.client_id;
     const last = p.cleared ? null : await lastClientId();
     // This replica synced this account before: what the server lost since, it puts back.
     if (last === id || (!p.cleared && (await deps.knowsAccount(id, last)))) return join(p, null);
+    // "Add them": what a question would ask is answered (see join).
+    if (p.removeLocal === false) return join(p, null);
     const rotated = p.before !== null && p.before.clientId !== id && (await sameAccount(p));
     if (rotated) return join(p, "Rejoin");
     const here = await syncedHere(p, last);
@@ -386,7 +385,7 @@ export function createSignIn(deps: SignInDeps) {
     // Rejoin adds the changes since this replica last synced: a replica that never synced has none to add.
     // (An own upload that stopped halfway goes on without a question.)
     const found = await deps.checkJoinSession(cfgOf(p), last);
-    if (found.ask || (replaced && !found.same_account)) return { step: "question", recommendRejoin: await recommendRejoin(p, last), rejoin: last !== null };
+    if (found.ask || (replaced && !found.same_account)) return { step: "question", recommendRejoin: here, rejoin: last !== null };
     return join(p, null);
   }
 
@@ -402,7 +401,8 @@ export function createSignIn(deps: SignInDeps) {
       const body = toErrorBody(e);
       if (body.code === "other_tasks") return { step: "question", recommendRejoin: false, rejoin: false };
       if (body.kind === "history_mismatch") return { step: "question", recommendRejoin: true, rejoin: true };
-      if (body.code === "choose_join") return { step: "question", recommendRejoin: await recommendRejoin(p, last), rejoin: last !== null };
+      if (body.code === "choose_join" && p.removeLocal === false) return join(p, "Merge");
+      if (body.code === "choose_join") return { step: "question", recommendRejoin: await syncedHere(p, last), rejoin: last !== null };
       throw e;
     }
     await store(p, true);

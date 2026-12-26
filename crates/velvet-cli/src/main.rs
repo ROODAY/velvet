@@ -244,8 +244,8 @@ enum Cmd {
         #[arg(long)]
         rejoin: bool,
         /// Another account than this device's last: add this device's tasks
-        /// to it, without asking.
-        #[arg(long, conflicts_with = "remove_local_tasks")]
+        /// to it, and keep both if it has some, without asking.
+        #[arg(long, conflicts_with_all = ["keep_server", "remove_local_tasks"])]
         add_local_tasks: bool,
         /// Another account than this device's last: remove this device's tasks
         /// first, without asking.
@@ -283,8 +283,8 @@ enum Cmd {
         #[arg(long)]
         rejoin: bool,
         /// Another account than this device's last: add this device's tasks
-        /// to it, without asking.
-        #[arg(long, conflicts_with = "remove_local_tasks")]
+        /// to it, and keep both if it has some, without asking.
+        #[arg(long, conflicts_with_all = ["keep_server", "remove_local_tasks"])]
         add_local_tasks: bool,
         /// Another account than this device's last: remove this device's tasks
         /// first, without asking.

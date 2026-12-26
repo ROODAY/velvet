@@ -654,11 +654,6 @@ class SignIn {
   bool _syncedHere(_Pending p, String? last) =>
       last != null && settings.serverUrl == p.server;
 
-  /// Whether this device likely holds the account's own tasks under an older
-  /// key: not when they are another account's.
-  bool _recommendRejoin(_Pending p, String? last) =>
-      !p.addLocal && _syncedHere(p, last);
-
   /// Rule 6: how this device's tasks meet the account's, when nothing was
   /// chosen.
   Future<SignInStep> _mode(_Pending p) async {
@@ -670,6 +665,8 @@ class SignIn {
     if (last == id || (!p.cleared && await engine.knowsAccount(id, last))) {
       return _join(p, null);
     }
+    // "Add them": what a question would ask is answered (see [_join]).
+    if (p.addLocal) return _join(p, null);
     final before = p.before;
     final rotated = before != null && before.clientId != id && _sameAccount(p);
     if (rotated) return _join(p, JoinModeDto.rejoin);
@@ -681,10 +678,7 @@ class SignIn {
     // (An own upload that stopped halfway goes on without a question.)
     final check = await engine.checkJoinSession(_cfgOf(p), last);
     if (check.ask || (replaced && !check.sameAccount)) {
-      return QuestionStep(
-        recommendRejoin: _recommendRejoin(p, last),
-        rejoin: last != null,
-      );
+      return QuestionStep(recommendRejoin: here, rejoin: last != null);
     }
     return _join(p, null);
   }
@@ -710,8 +704,9 @@ class SignIn {
         return const QuestionStep(recommendRejoin: true, rejoin: true);
       }
       if (e.code == 'choose_join') {
+        if (p.addLocal) return _join(p, JoinModeDto.merge);
         return QuestionStep(
-          recommendRejoin: _recommendRejoin(p, last),
+          recommendRejoin: _syncedHere(p, last),
           rejoin: last != null,
         );
       }
