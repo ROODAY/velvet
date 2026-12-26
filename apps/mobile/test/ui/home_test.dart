@@ -5,6 +5,7 @@ import 'package:velvet/src/rust/api/types.dart';
 import 'package:velvet/src/state/settings.dart';
 import 'package:velvet/src/state/sync_controller.dart';
 import 'package:velvet/src/ui/home/sync_indicator.dart';
+import 'package:velvet/src/ui/home/task_row.dart';
 import 'package:velvet/src/ui/theme.dart';
 
 import '../support/fake_engine.dart';
@@ -251,6 +252,41 @@ void main() {
     await tester.tap(find.text('Completed (2)'));
     await tester.pumpAndSettle();
     expect(find.text('Done 1'), findsNothing);
+  });
+
+  testWidgets('a_long_completed_section_shows_more_on_request', (tester) async {
+    final mine = summary('My Tasks');
+    final engine = FakeEngineApi()
+      ..listsResult = [mine]
+      ..views[mine.key] = view(
+        mine,
+        completed: [
+          for (var i = 0; i < 250; i++)
+            item('Done $i', id: 'd$i', completed: true, completedAt: 0),
+        ],
+      );
+    await pumpVelvet(tester, engine);
+    await tester.tap(find.text('Completed (250)'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TaskRow), findsNWidgets(100));
+
+    // To the end, where the button is clear of the add button.
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).last)
+        .position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final at = position.pixels;
+    await tester.tap(find.text('Show more'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TaskRow), findsNWidgets(250));
+    expect(find.text('Show more'), findsNothing);
+    // The new rows come below: what was on screen stays.
+    expect(position.pixels, at);
+    expect(
+      find.textContaining('Completed (250)', skipOffstage: false),
+      findsOneWidget,
+    );
   });
 
   testWidgets('empty_list_shows_empty_state', (tester) async {
