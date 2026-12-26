@@ -1,0 +1,24 @@
+# Optional: Litestream copies both databases to S3-compatible storage all the time.
+# Only used with the `litestream` profile (docs/self-hosting.md, "A copy that is
+# always up to date"). The values come from .env.
+region: ${LITESTREAM_REGION}
+endpoint: ${LITESTREAM_ENDPOINT}
+bucket: ${LITESTREAM_BUCKET}
+sync-interval: 10s
+
+# How far back a restore can go.
+snapshot:
+  interval: 24h
+  retention: 168h
+
+dbs:
+  # Accounts and sessions.
+  - path: /data/velvet-server.sqlite3
+    replica:
+      type: s3
+      path: velvet/accounts
+  # The encrypted tasks.
+  - path: /data/taskchampion-sync-server.sqlite3
+    replica:
+      type: s3
+      path: velvet/tasks

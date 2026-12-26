@@ -94,6 +94,27 @@ services:
     volumes:
       - ntfy-data:/var/lib/ntfy # keep this volume
 
+  # Optional: Litestream, a copy of both databases on S3-compatible storage that
+  # is seconds old. Off unless you enable its profile and fill in the
+  # LITESTREAM_ values in .env. Guide: docs/self-hosting.md, "A copy that is
+  # always up to date". Run it once only: two copies of it spoil the backup.
+  litestream:
+    image: litestream/litestream:0.5.21-scratch@sha256:1d27972093a7f6c0f2ca2f0af051b22520f8dcc7322cc84014776a3d0cdb9575
+    profiles: ["litestream"]
+    restart: unless-stopped
+    command: ["replicate"]
+    environment:
+      LITESTREAM_ENDPOINT: ${LITESTREAM_ENDPOINT:-}
+      LITESTREAM_REGION: ${LITESTREAM_REGION:-us-east-1}
+      LITESTREAM_BUCKET: ${LITESTREAM_BUCKET:-}
+      LITESTREAM_ACCESS_KEY_ID: ${LITESTREAM_ACCESS_KEY_ID:-}
+      LITESTREAM_SECRET_ACCESS_KEY: ${LITESTREAM_SECRET_ACCESS_KEY:-}
+    volumes:
+      - ./litestream.yml:/etc/litestream.yml:ro
+      - sync-data:/data
+    depends_on:
+      - server
+
 volumes:
   caddy-data:
   caddy-config:
