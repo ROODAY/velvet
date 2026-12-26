@@ -1342,6 +1342,26 @@ impl<S: Storage> Store<S> {
         self.commit(ops).await
     }
 
+    /// Commits `ops`, with the times they have, in place of the settings of a
+    /// device that holds nothing else and never synced, with no undo point.
+    /// `false`, with nothing changed, on any other device.
+    pub(crate) async fn commit_in_place_of_settings(&mut self, ops: Operations) -> Result<bool> {
+        self.ensure_writable()?;
+        self.seen.holds_more.store(false, Ordering::Relaxed);
+        self.seen.restores.store(true, Ordering::Relaxed);
+        let done = self.replica.commit_operations(ops).await;
+        self.seen.restores.store(false, Ordering::Relaxed);
+        if self.seen.holds_more.swap(false, Ordering::Relaxed) {
+            return Ok(false);
+        }
+        done?;
+        self.history = undo::History::new();
+        // For `ops` without settings.
+        self.ensure_schema().await?;
+        self.refresh().await?;
+        Ok(true)
+    }
+
     /// Writes every meta field as a fresh operation, with no undo point.
     pub(crate) async fn write_meta(&mut self, meta: &MetaRecord) -> Result<()> {
         let mut ops = Operations::new();

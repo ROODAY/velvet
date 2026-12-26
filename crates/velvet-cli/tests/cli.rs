@@ -520,6 +520,59 @@ fn join_with_a_bare_key_stores_nothing() {
 }
 
 #[test]
+fn restore_brings_an_export_back_into_an_empty_dir() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    velvet(a, &["list-create", "Work"]);
+    velvet(a, &["add", "Überweisung", "--list", "Work"]);
+    let gone = velvet(a, &["add", "gone"]).trim().to_string();
+    velvet(a, &["rm", &gone]);
+    let saved = velvet(a, &["export"]);
+    let files = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = files.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let file = write("tasks.json", &saved);
+    let records =
+        |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap()["records"].clone();
+
+    let b = tempfile::tempdir().unwrap();
+    let b = b.path();
+    let cut = write("cut.json", &saved[..saved.len() / 2]);
+    let err = fail(b, &["restore", &cut]);
+    assert!(err.contains("not valid JSON, or cut off"), "{err}");
+    let out = velvet(b, &["restore", &file]);
+    assert_eq!(out.trim(), "restored: 1 tasks, 1 lists, 1 deleted tasks");
+    assert_eq!(records(&velvet(b, &["export"])), records(&saved));
+    let err = fail(b, &["restore", &file]);
+    assert!(err.contains("already has tasks or lists"), "{err}");
+    assert_eq!(records(&velvet(b, &["export"])), records(&saved));
+
+    let c = tempfile::tempdir().unwrap();
+    assert_eq!(
+        json(c.path(), &["restore", &file]),
+        serde_json::json!({ "tasks": 1, "lists": 1, "deleted_tasks": 1 })
+    );
+
+    // Signed in, or signed in once: not an empty device.
+    for name in [
+        "session.token",
+        "account.json",
+        "last_client_id",
+        "last_account.json",
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        // The test helpers take a session token's text for a secret.
+        std::fs::write(d.path().join(name), "not-a-real-token").unwrap();
+        let err = fail(d.path(), &["restore", &file]);
+        assert!(err.contains("this device has an account"), "{name}: {err}");
+        assert!(!velvet(d.path(), &["export"]).contains("gone"));
+    }
+}
+
+#[test]
 fn import_google_lists_repeats_to_recreate() {
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),

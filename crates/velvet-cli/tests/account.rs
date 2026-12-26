@@ -2139,6 +2139,113 @@ fn add_local_tasks_flag_uploads_them() {
     assert_eq!(last["email"], b.email);
 }
 
+/// `velvet export` of `data` in a file, and that restored into a new data dir.
+fn restored_from(data: &Path) -> tempfile::TempDir {
+    let new = tempfile::tempdir().unwrap();
+    let file = new.path().join("backup.json");
+    std::fs::write(&file, ok(data, &["export"])).unwrap();
+    ok(new.path(), &["restore", file.to_str().unwrap()]);
+    new
+}
+
+#[test]
+fn a_restored_device_fills_an_empty_account() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    ok(a, &["add", "kept"]);
+    let gone = ok(a, &["add", "gone"]).trim().to_string();
+    ok(a, &["rm", &gone]);
+    let b = restored_from(a);
+    let b = b.path();
+
+    let acct = new_account(&srv);
+    let out = login_ok(b, &srv.url, &acct.email, &[""], &[]);
+    let words = words_in(&out.stdout);
+    let c = tempfile::tempdir().unwrap();
+    let c = c.path();
+    login_ok(c, &srv.url, &acct.email, &[&words], &[]);
+    assert_eq!(cli_titles(c), ["kept"]);
+    // The deleted one came along as deleted.
+    let exported: serde_json::Value = serde_json::from_str(&ok(c, &["export"])).unwrap();
+    let records = exported["records"].as_array().unwrap();
+    let deleted = records.iter().find(|r| r["uuid"] == gone.as_str()).unwrap();
+    assert_eq!(deleted["data"]["status"], "deleted");
+}
+
+#[test]
+fn a_restored_device_merges_into_an_account_with_tasks() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let (a, acct, words) = cli_device(&srv);
+    let a = a.path();
+    ok(a, &["add", "kept"]);
+    let later = ok(a, &["add", "deleted later"]).trim().to_string();
+    ok(a, &["add", "old title"]);
+    let gone = ok(a, &["add", "gone before"]).trim().to_string();
+    ok(a, &["rm", &gone]);
+    ok(a, &["sync"]);
+    let b = restored_from(a);
+    let b = b.path();
+    let c = restored_from(a);
+    let c = c.path();
+    ok(c, &["add", "added on c"]);
+    // What happens to the account after the backups.
+    let renamed = json(a, &["show"])["open"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["task"]["title"] == "old title")
+        .map(|n| n["task"]["id"].as_str().unwrap().to_string())
+        .unwrap();
+    ok(a, &["edit", &renamed, "--title", "new title"]);
+    ok(a, &["rm", &later]);
+    ok(a, &["add", "since"]);
+    ok(a, &["sync"]);
+
+    // With nothing of its own there is nothing to ask. The account's later
+    // changes and deletions stay.
+    login_ok(b, &srv.url, &acct.email, &[&words], &[]);
+    let want = ["kept", "new title", "since"];
+    assert_eq!(cli_titles(b), want);
+
+    // With a task of its own it asks, as any device does.
+    let out = login(c, &srv.url, &acct.email, &[&words], &[]);
+    assert_eq!(out.code, 1, "asks how to join:\n{}", out.all());
+    assert!(out.stderr.contains("--merge"), "{}", out.all());
+    login_ok(c, &srv.url, &acct.email, &[&words], &["--merge"]);
+    let want = ["added on c", "kept", "new title", "since"];
+    assert_eq!(cli_titles(c), want);
+    ok(a, &["sync"]);
+    assert_eq!(cli_titles(a), want);
+}
+
+#[test]
+fn a_restored_device_merges_into_an_account_with_other_tasks() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    ok(a, &["add", "mine"]);
+    let gone = ok(a, &["add", "gone"]).trim().to_string();
+    ok(a, &["rm", &gone]);
+    let b = restored_from(a);
+    let b = b.path();
+    let acct = new_account(&srv);
+    let other = engine();
+    add(&other, "theirs");
+    block_on(other.sync(acct.config(false))).unwrap();
+    let words = acct.key.to_words();
+    login_ok(b, &srv.url, &acct.email, &[&words], &["--merge"]);
+    assert_eq!(cli_titles(b), ["mine", "theirs"]);
+    block_on(other.sync(acct.config(false))).unwrap();
+    assert_eq!(titles(&other), ["mine", "theirs"]);
+}
+
 /// Another account on the same server, with tasks: its key wasn't replaced,
 /// and `--rejoin` would be refused.
 #[test]

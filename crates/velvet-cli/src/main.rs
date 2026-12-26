@@ -354,6 +354,11 @@ enum Cmd {
         #[arg(long)]
         taskwarrior: bool,
     },
+    /// Bring a `velvet export` backup back into an empty device that isn't
+    /// signed in.
+    Restore {
+        file: PathBuf,
+    },
     /// Add the tasks of a `task export` file that are not here yet; tasks
     /// already here are left as they are.
     ImportTaskwarrior {
@@ -1071,6 +1076,27 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 CommandOutput::Export(s) => println!("{s}"),
                 other => bail!("unexpected output: {other:?}"),
             }
+        }
+        Cmd::Restore { file } => {
+            let account = [
+                files::SESSION_FILE,
+                files::ACCOUNT_FILE,
+                files::LAST_CLIENT_FILE,
+                files::LAST_ACCOUNT_FILE,
+            ];
+            if account.iter().any(|f| dir.join(f).exists()) {
+                bail!("this device has an account: restore needs an empty device");
+            }
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("cannot read {}", file.display()))?;
+            let done = engine.restore_backup(text).await?;
+            if json {
+                return print_json(&done);
+            }
+            println!(
+                "restored: {} tasks, {} lists, {} deleted tasks",
+                done.tasks, done.lists, done.deleted_tasks
+            );
         }
         Cmd::ImportTaskwarrior { file, yes } => {
             let text = std::fs::read_to_string(&file)
