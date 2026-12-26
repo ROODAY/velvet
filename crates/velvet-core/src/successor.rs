@@ -186,6 +186,7 @@ fn move_day_keys(
             successor.insert(key.into(), v);
         }
     }
+    crate::timed::follow(completed, successor);
 }
 
 #[cfg(test)]

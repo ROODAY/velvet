@@ -10,6 +10,8 @@ mod restore_tests;
 mod tags;
 pub(crate) mod tap;
 mod tasks;
+#[cfg(test)]
+mod timed_tests;
 mod undo;
 
 use crate::error::{Result, VelvetError};
