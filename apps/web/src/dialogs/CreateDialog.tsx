@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Box, Button, Checkbox, Dialog, FormControlLabel, IconButton, InputBase, MenuItem, TextField, Typography } from "@mui/material";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
+import type { NewTask } from "../core/generated/NewTask";
 import type { RepeatRule } from "../core/generated/RepeatRule";
 import { Icon } from "../app/Icon";
 import { listId } from "../lib/listKey";
@@ -10,6 +11,7 @@ import { nextHalfHour, todayYmd } from "../lib/dateLabels";
 import { presetLabel, presetOf, presetRule, repeatSummary, type Preset } from "../lib/repeat";
 import { partsToWhen, whenToParts } from "../lib/whenParts";
 import { useEngine } from "../state/EngineProvider";
+import { NO_EDITS, draftsChanged, editorOpened } from "../tasks/openEditors";
 import { useHideUndo } from "../tasks/Snackbar";
 import { checkRepeat } from "./checkRepeat";
 import { DateField } from "./DateField";
@@ -30,7 +32,7 @@ export function CreateDialog(props: Props) {
 
 const PRESETS: Exclude<Preset, "none">[] = ["daily", "weekly", "monthly", "yearly"];
 
-function Body({ lists, now, tz, onClose }: Props) {
+function Body({ open, lists, now, tz, onClose }: Props) {
   const engine = useEngine();
   const hideUndo = useHideUndo();
   const first = nextHalfHour(now, tz);
@@ -52,6 +54,26 @@ function Body({ lists, now, tz, onClose }: Props) {
   const rule: RepeatRule | null = preset === "none" ? null : preset === "custom" ? custom : presetRule(preset, ymd);
   const canSave = title.trim() !== "" && (allDay || time !== null) && !busy;
 
+  const taskAt = (at: Clock | null): NewTask => ({ list, parent: null, title: title.trim(), details, when: partsToWhen({ ymd, time: allDay ? null : at }, tz), deadline: null, starred, repeat: rule });
+
+  // What is typed is kept when the page goes, as in the other editors. The id: a draft saved after its save adds nothing.
+  const [id] = useState(() => crypto.randomUUID?.());
+  const latest = useRef<NewTask>(null);
+  useLayoutEffect(() => {
+    latest.current = open ? taskAt(time) : null; // saved or closed, it is still there while it fades out
+    draftsChanged();
+  });
+  useLayoutEffect(
+    () =>
+      editorOpened({
+        leave: () => Promise.resolve(true), // it stays open
+        draft: () => (id !== undefined && latest.current?.title ? { id, task: latest.current } : null),
+        tagEdits: () => NO_EDITS,
+        setTagEdits: () => undefined,
+      }),
+    [id],
+  );
+
   // `typed`: the time just committed by Enter in the time field, which the state has not caught up with yet.
   const save = async (typed?: Clock | null) => {
     const at = typed === undefined ? time : typed;
@@ -60,12 +82,7 @@ function Body({ lists, now, tz, onClose }: Props) {
     setError(null);
     hideUndo();
     try {
-      await engine.call({
-        op: "exec",
-        command: {
-          AddTask: { list, parent: null, title: title.trim(), details, when: partsToWhen({ ymd, time: allDay ? null : at }, tz), deadline: null, starred, repeat: rule },
-        },
-      });
+      await engine.call({ op: "exec", command: { AddTask: taskAt(at) }, taskId: id });
       hideUndo(); // again: the command before this one may have answered, and shown its button, since
       onClose();
     } catch (e) {
