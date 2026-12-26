@@ -218,6 +218,8 @@ test("sign out and remove data shows welcome", async ({ freshPage: page }) => {
   await expect(page.getByRole("heading", { name: "Welcome to Velvet" })).toBeVisible();
   expect(await account(page)).toBeNull();
   expect(await deviceMode(page)).toBe("welcome");
+  expect(await page.evaluate(async () => (await window.__velvet!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" })).open)).toEqual([]);
+  expect((await sync(page)).status).toBe("local");
 });
 
 test("delete account leaves the device local with its tasks", async ({ freshPage: page }) => {
@@ -273,6 +275,8 @@ test("signed out: remove this device's data shows welcome", async ({ freshPage: 
   await signedUpWithTask(a, "Shared");
   const b = await pairedDevice(a);
   try {
+    // Here first, so that the empty list at the end means removed.
+    await expect(taskTitle(b, "Shared")).toBeVisible({ timeout: 15_000 });
     const id = (await sessions(b)).find((s) => s.current)!.id;
     await a.evaluate((sessionId) => window.__velvet!.call({ op: "revokeSession", sessionId }), id);
     expect((await sync(b)).status).toBe("signed_out");
@@ -292,6 +296,7 @@ test("signed out: remove this device's data shows welcome", async ({ freshPage: 
     await expect(b.getByRole("heading", { name: "Welcome to Velvet" })).toBeVisible();
     expect(await account(b)).toBeNull();
     expect(await deviceMode(b)).toBe("welcome");
+    expect(await b.evaluate(async () => (await window.__velvet!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" })).open)).toEqual([]);
     // The account and a's tasks are untouched.
     expect((await sync(a)).status).toBe("idle");
   } finally {
