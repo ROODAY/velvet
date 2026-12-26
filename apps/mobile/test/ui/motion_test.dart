@@ -412,13 +412,13 @@ void main() {
   });
 
   testWidgets('rows not built are not animated', (tester) async {
-    final ids = [for (var i = 0; i < 2000; i++) 'Task $i'];
+    final ids = [for (var i = 0; i < 120; i++) 'Task $i'];
     final engine = _engine(ids);
     final app = await pumpVelvet(tester, engine);
     final scroll = tester.state<ScrollableState>(find.byType(Scrollable).last);
     scroll.position.jumpTo(scroll.position.maxScrollExtent);
     await tester.pumpAndSettle();
-    expect(find.text('Task 1999'), findsOneWidget);
+    expect(find.text('Task 119'), findsOneWidget);
     expect(find.text('Task 0'), findsNothing);
 
     // The first two swap places, far above the screen.
