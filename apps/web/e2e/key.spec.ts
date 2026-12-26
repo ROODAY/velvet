@@ -386,7 +386,7 @@ test("an unfinished rotation is cancelled from Settings", async ({ freshPage: a 
 });
 
 const TW_SIGNED_OUT_BY_KEY =
-  "Taskwarrior was signed out. To set it up again: sync it first if you can, then move ~/.task/taskchampion.sqlite3 aside, set it up here again, and run task sync.";
+  'Taskwarrior was signed out. To set it up again, run "velvet taskwarrior", then "velvet taskwarrior --repair".';
 const TW_SIGNED_OUT_BY_PASSWORD = "Taskwarrior was signed out. Set it up again here.";
 
 /** Set up Taskwarrior in the open Account dialog; resolves to the shown settings (pushed to `secrets`). */

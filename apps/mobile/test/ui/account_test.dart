@@ -723,9 +723,8 @@ void main() {
     expect(find.text('Your new encryption key, as 24 words:'), findsOneWidget);
     expect(
       find.text(
-        'Taskwarrior was signed out. To set it up again: sync it first if '
-        'you can, then move ~/.task/taskchampion.sqlite3 aside, set it up '
-        'here again, and run task sync.',
+        'Taskwarrior was signed out. To set it up again, run "velvet '
+        'taskwarrior", then "velvet taskwarrior --repair".',
       ),
       findsOneWidget,
     );
