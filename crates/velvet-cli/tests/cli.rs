@@ -534,7 +534,14 @@ fn restore_brings_an_export_back_into_an_empty_dir() {
         std::fs::write(&path, text).unwrap();
         path.to_str().unwrap().to_string()
     };
-    let file = write("tasks.json", &saved);
+    let file = files.path().join("tasks.json");
+    let file = file.to_str().unwrap().to_string();
+    assert_eq!(velvet(a, &["export", &file]), "");
+    // A backup already there is never overwritten.
+    let before = std::fs::read(&file).unwrap();
+    let err = fail(a, &["export", &file]);
+    assert!(err.contains("cannot write"), "{err}");
+    assert_eq!(std::fs::read(&file).unwrap(), before);
     let records =
         |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap()["records"].clone();
 

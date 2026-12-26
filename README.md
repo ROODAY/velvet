@@ -89,7 +89,7 @@ Or skip the typing: run `velvet pair` on a signed-in device, then `velvet join` 
 | `velvet logout [--remove-data]` | Signs this device out. Its tasks and key stay unless you add `--remove-data`. |
 | `velvet pair` / `velvet join` | Shows a pairing code for another device / sets this device up with one. |
 | `velvet account` | Shows the server, email, client id and key format. Never the key. |
-| `velvet account delete` | Deletes the account and its tasks on the server, after your password. This device keeps its copy; export first with `velvet export > tasks.json`. |
+| `velvet account delete` | Deletes the account and its tasks on the server, after your password. This device keeps its copy; export first with `velvet export tasks.json`. |
 | `velvet restore <file>` | Brings a `velvet export` backup back into an empty data directory that isn't signed in (`--data <folder>` picks one). Then sign in with `velvet login`. |
 | `velvet password [--keep <id>]` | Changes the password and signs out every other device and token, except those you keep. |
 | `velvet devices` / `velvet devices revoke <id>` | Lists the account's devices and tokens / signs one out. |

@@ -1841,7 +1841,7 @@ fn account_delete_keeps_local_tasks() {
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(
         out.stderr
-            .contains("Export your tasks first: `velvet export > tasks.json`."),
+            .contains("Export your tasks first: `velvet export tasks.json`."),
         "{}",
         out.all()
     );

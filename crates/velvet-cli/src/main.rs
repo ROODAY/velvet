@@ -351,6 +351,9 @@ enum Cmd {
     /// Print every record as a Velvet backup, or with `--taskwarrior` the
     /// tasks in `task export` format (without `id` and `urgency`).
     Export {
+        /// Write to this new file instead. Safer than `>`: Windows PowerShell
+        /// garbles what it redirects.
+        file: Option<PathBuf>,
         #[arg(long)]
         taskwarrior: bool,
     },
@@ -576,6 +579,14 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Writes `text` to a file that isn't there yet.
+fn write_new(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create_new(file)?;
+    writeln!(f, "{text}")?;
+    f.sync_all()
 }
 
 async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result<()> {
@@ -1066,14 +1077,18 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 other => bail!("unexpected output: {other:?}"),
             }
         }
-        Cmd::Export { taskwarrior } => {
+        Cmd::Export { file, taskwarrior } => {
             let cmd = if taskwarrior {
                 Command::ExportTaskwarrior
             } else {
                 Command::ExportJson
             };
             match exec(cmd).await? {
-                CommandOutput::Export(s) => println!("{s}"),
+                CommandOutput::Export(s) => match file {
+                    Some(file) => write_new(&file, &s)
+                        .with_context(|| format!("cannot write {}", file.display()))?,
+                    None => println!("{s}"),
+                },
                 other => bail!("unexpected output: {other:?}"),
             }
         }
