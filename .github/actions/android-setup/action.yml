@@ -28,7 +28,7 @@ runs:
         path: |
           ~/.gradle/caches
           ~/.gradle/wrapper
-        key: gradle-${{ runner.os }}-${{ hashFiles('apps/mobile/.fvmrc', 'apps/mobile/pubspec.lock', 'apps/mobile/android/*.gradle.kts', 'apps/mobile/android/app/build.gradle.kts', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties', 'apps/mobile/velvet_android/android/build.gradle.kts', 'apps/mobile/rust_builder/android/*.gradle', 'apps/mobile/rust_builder/cargokit/gradle/plugin.gradle') }}
+        key: gradle-${{ runner.os }}-release-${{ hashFiles('apps/mobile/.fvmrc', 'apps/mobile/pubspec.lock', 'apps/mobile/android/*.gradle.kts', 'apps/mobile/android/app/build.gradle.kts', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties', 'apps/mobile/velvet_android/android/build.gradle.kts', 'apps/mobile/rust_builder/android/*.gradle', 'apps/mobile/rust_builder/cargokit/gradle/plugin.gradle') }}
         restore-keys: gradle-${{ runner.os }}-
     # Gradle would download it in the middle of the build, with no retry: a corrupt download failed the job.
     - name: Install Flutter's NDK
