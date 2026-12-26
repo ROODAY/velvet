@@ -95,6 +95,13 @@ jobs:
           set -o pipefail
           cargo test --release -p velvet-core --test perf -- --ignored --nocapture | tee perf.log
           grep -Eq 'test result: ok\. [1-9][0-9]* passed' perf.log
+      # The random restore test with seeds that no run has tried (the tests
+      # above keep the same few). A failure prints how to repeat it.
+      - name: Random restores with new seeds
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          VELVET_RESTORE_FROM=$((GITHUB_RUN_NUMBER * 1000)) VELVET_RESTORE_SEEDS=300 \
+            cargo test --release -p velvet-core --lib nothing_is_lost_at_random
       # Third-party Rust license notices (web and Android) must match the
       # committed files. cargo-about is pinned; keep the version in step with
       # tool/licenses/generate.sh.

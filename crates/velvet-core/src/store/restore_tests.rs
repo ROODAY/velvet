@@ -1733,6 +1733,21 @@ async fn one_run(seed: u64, snapshots: bool, run: Run) {
     }
 }
 
+/// Says how to repeat a seed that failed, also when an `unwrap` did.
+struct NamedOnPanic(u64);
+
+impl Drop for NamedOnPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!(
+                "to repeat: VELVET_RESTORE_FROM={} VELVET_RESTORE_SEEDS=1 \
+                 cargo test --release -p velvet-core --lib nothing_is_lost_at_random",
+                self.0
+            );
+        }
+    }
+}
+
 /// Devices edit, sync, stop halfway, replace the key and come back in any order,
 /// to a server that lost some or all it had: they end up the same, with every
 /// task, and with the last change made to each property. So a deleted task stays
@@ -1741,7 +1756,9 @@ async fn one_run(seed: u64, snapshots: bool, run: Run) {
 async fn nothing_is_lost_at_random() {
     let from = |name: &str, or: u64| std::env::var(name).map_or(or, |s| s.parse().unwrap());
     let first = from("VELVET_RESTORE_FROM", 1);
-    for seed in first..first + from("VELVET_RESTORE_SEEDS", 100) {
+    // Few here; CI's pushes to main try 300 new ones each.
+    for seed in first..first + from("VELVET_RESTORE_SEEDS", 10) {
+        let _named = NamedOnPanic(seed);
         for run in [Run::Disasters, Run::Doubts, Run::Both, Run::Clocks] {
             one_run(seed, false, run).await;
             one_run(seed, true, run).await;
