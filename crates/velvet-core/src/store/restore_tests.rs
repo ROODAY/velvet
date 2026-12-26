@@ -1286,6 +1286,32 @@ async fn a_big_change_meets_another_devices() {
     assert_eq!(a.index().task(complete).unwrap().title, "a, later");
 }
 
+/// Another device's change arrives after a big one was combined, as its first
+/// part goes out: the later parts are compared with it too.
+#[tokio::test]
+async fn the_server_changes_before_a_big_change_is_sent() {
+    let cloud = Cloud::new(false);
+    let (mut a, mut b, _, synced) = four_tasks(&cloud).await;
+    let edit = id_of(&a, "edit");
+    at(&mut a, 50);
+    for n in 0..20 {
+        let mut t = task(&format!("big {n}"), &ListKey::MyTasks);
+        t.details = "x".repeat(100_000);
+        a.add_task(t).await.unwrap();
+    }
+    // In the second part, and older than the other device's.
+    a.update_task(edit, title("a, older")).await.unwrap();
+    at(&mut b, 100);
+    b.update_task(edit, title("b, later")).await.unwrap();
+    let other = Cloud::new(false);
+    other.restore(synced);
+    sync(&mut b, &other).await;
+    cloud.0.borrow_mut().meanwhile = Some(other.backup());
+    sync(&mut a, &cloud).await;
+    assert_same(&mut [&mut a, &mut b], &cloud).await;
+    assert_eq!(a.index().task(edit).unwrap().title, "b, later");
+}
+
 // ---- at random ----
 
 /// Reproducible, and enough for a test.
