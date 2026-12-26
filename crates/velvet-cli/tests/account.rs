@@ -346,42 +346,31 @@ fn login_to_a_recreated_account_asks_instead_of_rejoining() {
     block_on(other.sync(again.config(false))).unwrap();
 
     let words = again.key.to_words();
-    for extra in [
-        &["--add-local-tasks"][..],
-        &["--add-local-tasks", "--rejoin"][..],
-    ] {
-        let out = login(b, &srv.url, &acct.email, &[&words], extra);
-        assert_eq!(out.code, 1, "{extra:?}: {}", out.all());
-        let err = &out.stderr;
-        assert!(
-            err.contains("holds other tasks")
-                && err.contains("--merge")
-                && err.contains("--keep-server")
-                && !err.contains("(recommended)")
-                && !err.contains("added after the key change"),
-            "{extra:?}: {}",
-            out.all()
-        );
-        // Nothing changed here, and nothing reached the account.
-        assert_eq!(cli_titles(b), ["mine", "offline"], "{extra:?}");
-        assert_eq!(account_json(b), before, "{extra:?}");
-        assert_eq!(
-            std::fs::read_to_string(b.join("session.token")).unwrap(),
-            token,
-            "{extra:?}"
-        );
-        let check = engine();
-        block_on(check.sync(again.config(false))).unwrap();
-        assert_eq!(titles(&check), ["new account's"], "{extra:?}");
-    }
-    // The choices it names work: merge keeps both.
-    login_ok(
-        b,
-        &srv.url,
-        &acct.email,
-        &[&words],
-        &["--merge", "--add-local-tasks"],
+    let extra = ["--add-local-tasks", "--rejoin"];
+    let out = login(b, &srv.url, &acct.email, &[&words], &extra);
+    assert_eq!(out.code, 1, "{}", out.all());
+    let err = &out.stderr;
+    assert!(
+        err.contains("holds other tasks")
+            && err.contains("--merge")
+            && err.contains("--keep-server")
+            && !err.contains("(recommended)")
+            && !err.contains("added after the key change"),
+        "{}",
+        out.all()
     );
+    // Nothing changed here, and nothing reached the account.
+    assert_eq!(cli_titles(b), ["mine", "offline"]);
+    assert_eq!(account_json(b), before);
+    assert_eq!(
+        std::fs::read_to_string(b.join("session.token")).unwrap(),
+        token
+    );
+    let check = engine();
+    block_on(check.sync(again.config(false))).unwrap();
+    assert_eq!(titles(&check), ["new account's"]);
+    // Adding them keeps both.
+    login_ok(b, &srv.url, &acct.email, &[&words], &[ADD_FLAG]);
     assert_eq!(cli_titles(b), ["mine", "new account's", "offline"]);
 }
 
@@ -2139,10 +2128,9 @@ fn add_local_tasks_flag_uploads_them() {
     assert_eq!(last["email"], b.email);
 }
 
-/// Another account on the same server, with tasks: its key wasn't replaced,
-/// and `--rejoin` would be refused.
+/// Another account on the same server, with tasks: "add them" says to keep both.
 #[test]
-fn adding_to_an_account_with_tasks_doesnt_suggest_rejoin() {
+fn adding_to_an_account_with_tasks_merges() {
     let Some(srv) = spawn_velvet_server() else {
         return;
     };
@@ -2153,21 +2141,8 @@ fn adding_to_an_account_with_tasks_doesnt_suggest_rejoin() {
     add(&other, "theirs");
     block_on(other.sync(b.config(false))).unwrap();
     let words = b.key.to_words();
-    let out = login(a, &srv.url, &b.email, &[&words], &[ADD_FLAG]);
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert!(
-        !out.stderr.contains("--rejoin") && !out.stderr.contains("key was probably replaced"),
-        "{}",
-        out.all()
-    );
-    assert!(
-        out.stderr.contains("--add-local-tasks and --merge"),
-        "{}",
-        out.all()
-    );
-    assert_eq!(cli_titles(a), ["mine"]);
-    // What it suggests works.
-    login_ok(a, &srv.url, &b.email, &[&words], &[ADD_FLAG, "--merge"]);
+    login_ok(a, &srv.url, &b.email, &[&words], &[ADD_FLAG]);
+    assert_eq!(server_titles(&b, &b.key), ["mine", "theirs"]);
     assert_eq!(cli_titles(a), ["mine", "theirs"]);
 }
 
@@ -2234,6 +2209,9 @@ fn the_two_local_task_flags_exclude_each_other() {
         ],
         "",
     );
+    assert_ne!(out.code, 0);
+    assert!(out.stderr.contains("cannot be used with"), "{}", out.all());
+    let out = run(d.path(), &["join", "x", ADD_FLAG, "--keep-server"], "");
     assert_ne!(out.code, 0);
     assert!(out.stderr.contains("cannot be used with"), "{}", out.all());
     let out = run(d.path(), &["join", "x", ADD_FLAG, REMOVE_FLAG], "");

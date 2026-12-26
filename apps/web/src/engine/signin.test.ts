@@ -495,19 +495,30 @@ describe("changesAdded", () => {
       expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ ...asked, other: null });
     });
 
-    it("add_local_continues_the_usual_path", async () => {
-      const f = fakes(synced(), { local: true, uid: UID_B, ask: true });
-      await f.signIn.login(SERVER, EMAIL, "pw");
-      expect(await f.signIn.continue("add_local")).toEqual({ step: "key", rotated: false });
-      expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: true });
-      expect(f.log).not.toContain("clear");
+    // The account has tasks: a join without a mode is refused.
+    const has: Partial<SignInDeps> = {
+      joinSession: (_cfg, _last, mode) => (mode === "Merge" ? Promise.resolve({ putBack: 0, leftOut: 0 }) : Promise.reject(err("invalid_input", "x", "choose_join"))),
+    };
+
+    it("add_local merges without another question", async () => {
+      const account = { email: EMAIL, clientId: OTHER, keyFormat: 2 } as const;
+      // On another server, on the same one, and an account made again with the same email.
+      for (const over of [{}, { server: SERVER }, { server: SERVER, account }]) {
+        const f = fakes(synced(over), { local: true, uid: UID_B, ask: true }, has);
+        await f.signIn.login(SERVER, EMAIL, "pw");
+        expect(await f.signIn.continue("add_local")).toEqual({ step: "key", rotated: "account" in over });
+        expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0, leftOut: 0 });
+        expect(f.log).not.toContain("clear");
+        expect(f.log).not.toContain("rejoin");
+      }
     });
 
-    it("add_local to another account on the same server doesn't recommend rejoin", async () => {
-      const f = fakes(synced({ server: SERVER, mode: "local" }), { local: true, uid: UID_B });
+    it("add_local to an account without tasks joins without a mode", async () => {
+      const f = fakes(synced(), { local: true, uid: UID_B });
       await f.signIn.login(SERVER, EMAIL, "pw");
       await f.signIn.continue("add_local");
-      expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: true });
+      expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0, leftOut: 0 });
+      expect(f.log).toContain(`join last=${OTHER} mode=null`);
     });
 
     it("remove_local_clears_before_joining", async () => {
@@ -576,9 +587,9 @@ describe("changesAdded", () => {
     });
 
     it("a pairing code's key survives the question", async () => {
-      const f = fakes(synced(), { local: true, uid: UID_B, ask: true });
+      const f = fakes(synced(), { local: true, uid: UID_B, ask: true }, has);
       expect((await f.signIn.redeemCode("velvettasks://pair?x")).step).toBe("other_account");
-      expect(await f.signIn.continue("add_local")).toEqual({ step: "question", recommendRejoin: false, rejoin: true });
+      expect(await f.signIn.continue("add_local")).toEqual({ step: "done", applied: 0, leftOut: 0 });
     });
 
     it("stores lastUid and lastEmail only when the sign-in completes", async () => {
