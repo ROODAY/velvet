@@ -39,9 +39,8 @@ const _finishedText =
 
 /// After a key replacement that signed a Taskwarrior token out.
 const taskwarriorSignedOutText =
-    'Taskwarrior was signed out. To set it up again: sync it first if you '
-    'can, then move ~/.task/taskchampion.sqlite3 aside, set it up here '
-    'again, and run task sync.';
+    'Taskwarrior was signed out. To set it up again, run "velvet taskwarrior", '
+    'then "velvet taskwarrior --repair".';
 
 const _earlierText =
     'An earlier key replacement from this device had gone through, so no new '

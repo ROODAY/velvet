@@ -16,7 +16,7 @@ export const KEY_ADOPTED = "Your key replacement went through: this device now u
 const FINISHED = "Your key replacement went through: this device now uses the new key. Your other devices need its words to sign in again: Show encryption key to see them.";
 /** After a key replacement that signed a Taskwarrior token out. */
 const TASKWARRIOR_SIGNED_OUT =
-  "Taskwarrior was signed out. To set it up again: sync it first if you can, then move ~/.task/taskchampion.sqlite3 aside, set it up here again, and run task sync.";
+  'Taskwarrior was signed out. To set it up again, run "velvet taskwarrior", then "velvet taskwarrior --repair".';
 const EARLIER = "An earlier key replacement from this device had gone through, so no new one was started. This is its key.";
 
 /** A key replacement is pending (this device's or another's): sync waits until it is cancelled (or finishes). */
