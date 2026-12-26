@@ -727,17 +727,6 @@ jobs:
           cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/velvet-e2e.apk"
           echo "VELVET_APK=$RUNNER_TEMP/velvet-e2e.apk" >> "$GITHUB_ENV"
         working-directory: apps/mobile
-      # What the debug build downloaded, for every job that builds the app
-      # (.github/actions/android-setup reads it).
-      - name: Save the Gradle cache (main only)
-        if: github.ref == 'refs/heads/main' && matrix.shard == '1 5' && steps.android.outputs.gradle-cache-hit != 'true'
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ steps.android.outputs.gradle-cache-key }}
       - name: Save the Android Rust build (main only)
         if: github.ref == 'refs/heads/main' && steps.cargokit-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -845,6 +834,25 @@ jobs:
           script: |
             touch "$RUNNER_TEMP/emulator-booted"
             bash tool/ci_emulator.sh ${{ matrix.shard }}
+      # What the debug and release builds downloaded, for every job that builds
+      # the app (.github/actions/android-setup reads it). A release build needs
+      # libraries from Maven Central that a debug build doesn't. Here, after the
+      # tests, it can't slow them down or take their disk space.
+      - name: Build the release app for its downloads (main only, on a cache miss)
+        id: release-downloads
+        if: github.ref == 'refs/heads/main' && matrix.shard == '1 5' && steps.android.outputs.gradle-cache-hit != 'true'
+        continue-on-error: true
+        run: flutter build apk --release --target-platform android-x64
+        working-directory: apps/mobile
+      - name: Save the Gradle cache (main only)
+        if: steps.release-downloads.outcome == 'success'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.android.outputs.gradle-cache-key }}
       - name: Fail the job if the tests failed
         if: steps.retry.outcome == 'failure' || (steps.test.outcome == 'failure' && steps.booted.outputs.retry != 'true')
         run: |
