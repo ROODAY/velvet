@@ -15,7 +15,7 @@ const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javas
 const HEADERS = Object.fromEntries([...readFileSync(path.resolve(import.meta.dirname, "../../../deploy/web/security-headers.conf"), "utf8").matchAll(/^add_header (\S+) "(.*)" always;/gm)].map((m) => [m[1]!, m[2]!]));
 
 /** What the server does with a request that isn't for `/sync`; `down`: and with those. */
-type Mode = "up" | "down" | "slow" | "404" | "502" | "redirect" | "401" | "login";
+type Mode = "up" | "down" | "slow" | "404" | "502" | "redirect" | "401" | "login" | "password";
 
 export type Deploys = {
   url: string;
@@ -73,7 +73,9 @@ async function serveDeploys(): Promise<Deploys> {
     if (self.mode === "slow") return; // no answer
     if (self.mode === "redirect") return void res.writeHead(302, { Location: "/elsewhere" }).end();
     if (self.mode === "login") return void res.writeHead(200, { "Content-Type": "text/html" }).end("Sign in");
-    if (self.mode !== "up") return void res.writeHead(Number(self.mode), { "Content-Type": "text/html" }).end(`Answer ${self.mode}`);
+    if (self.mode === "password") {
+      if (!req.headers.authorization) return void res.writeHead(401, { "WWW-Authenticate": "Basic", "Content-Type": "text/html" }).end("Answer 401");
+    } else if (self.mode !== "up") return void res.writeHead(Number(self.mode), { "Content-Type": "text/html" }).end(`Answer ${self.mode}`);
     const asset = pathname.startsWith("/assets/");
     let body = read(pathname, self.build);
     const type = body === null ? ".html" : path.extname(pathname) || ".html";

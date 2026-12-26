@@ -174,6 +174,21 @@ for (const [mode, text] of [
   });
 }
 
+test.describe("a password prompt in front of the server", () => {
+  test.use({ httpCredentials: { username: "u", password: "p" } });
+
+  test("still comes up, and the app opens after it", async ({ context, deploys }) => {
+    const page = await context.newPage();
+    await openApp(page);
+    await waitStored(page, ["a"]);
+    deploys.mode = "password";
+    await openApp(page);
+    await waitStored(page, ["a"]);
+    deploys.mode = "down";
+    await openApp(page);
+  });
+});
+
 test("only the app's own addresses open offline", async ({ context, deploys }) => {
   const page = await context.newPage();
   await openApp(page);
