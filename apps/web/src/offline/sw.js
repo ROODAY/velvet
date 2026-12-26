@@ -56,11 +56,20 @@ async function install() {
   }
 }
 
+/**
+ * For a password prompt in front of the server (Basic auth): a browser may not show it for a service worker's request. So
+ * this one goes, and the page loads again without it. That page registers it again; the stored files stay.
+ */
+async function askPassword(answer) {
+  if (!(await self.registration.unregister())) return answer;
+  return new Response("<script>location.reload()</script>", { headers: { "Content-Type": "text/html" } });
+}
+
 /** The server's page, so that a new version arrives with a reload. The stored one only when the server is down or slow. */
 async function openPage(request) {
   const answer = fetch(request);
   const good = answer.then(
-    (r) => (r.status === 404 || r.status >= 500 ? null : r), // a redirect or a login goes through
+    (r) => (r.status === 404 || r.status >= 500 ? null : r.headers.has("WWW-Authenticate") ? askPassword(r) : r), // a redirect or a login page goes through
     () => null,
   );
   const late = new Promise((resolve) => setTimeout(() => resolve(null), WAIT_MS));
