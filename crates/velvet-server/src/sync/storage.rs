@@ -9,6 +9,10 @@
 //! A new connection is opened for each transaction, which begins with
 //! `BEGIN IMMEDIATE`, so only one transaction is active at a time; a second
 //! `txn` waits (rusqlite's default 5 s busy timeout) for the first to end.
+//! One more stays open, unused: without it each of those would be the last to
+//! close, which checkpoints and deletes the `-wal` file for the next one to
+//! make again. So `-wal` is there while the server runs, and may hold the
+//! newest data: copy the files with the server stopped, all of them.
 //!
 //! Everything here blocks the calling thread, `txn` included: the file
 //! open, that wait, and the queries. Call it from a blocking thread, never
@@ -17,8 +21,8 @@
 //! every blocking thread would each wait for a task that can't start.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 use chrono::{TimeZone, Utc};
@@ -52,6 +56,8 @@ impl ToSql for StoredUuid {
 #[derive(Clone)]
 pub struct SyncStorage {
     db_file: Arc<PathBuf>,
+    /// The connection that stays open (see the module docs).
+    _keeper: Arc<Mutex<Connection>>,
     /// Test hook: how many more `purge` calls fail (`fail_purges`).
     purge_faults: Arc<AtomicUsize>,
 }
@@ -89,6 +95,7 @@ impl SyncStorage {
         }
         Ok(SyncStorage {
             db_file: Arc::new(db_file),
+            _keeper: Arc::new(Mutex::new(con)),
             purge_faults: Arc::default(),
         })
     }
