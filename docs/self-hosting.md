@@ -214,6 +214,67 @@ The backup holds only encrypted task data, but it also holds password hashes
 and session tokens, so keep it private. It is still useless without your 24
 words.
 
+### A copy that is always up to date
+
+Optional. A nightly backup can be a day old. [Litestream](https://litestream.io)
+copies both databases to S3-compatible storage (Amazon S3, Backblaze B2,
+Cloudflare R2, MinIO and others) about every 10 seconds, while the server runs.
+
+1. Make an empty, private bucket, and an access key that can read, write and
+   delete in it.
+2. Next to `docker-compose.yml`, get the settings file:
+
+   ```sh
+   curl -fsSL -O https://raw.githubusercontent.com/porplehq/velvet/main/deploy/litestream.yml
+   ```
+
+   If your `docker-compose.yml` has no `litestream` service, download it again
+   too.
+3. Add to `.env`, with your own values. For Amazon S3, leave out the endpoint:
+
+   ```sh
+   COMPOSE_PROFILES=litestream
+   LITESTREAM_ENDPOINT=https://s3.example.com
+   LITESTREAM_REGION=us-east-1
+   LITESTREAM_BUCKET=velvet-backup
+   LITESTREAM_ACCESS_KEY_ID=...
+   LITESTREAM_SECRET_ACCESS_KEY=...
+   ```
+
+4. Run `docker compose up -d`.
+
+Check that it works. This lists what is in the bucket; after a change in Velvet,
+the last line has a time from seconds ago:
+
+```sh
+docker compose exec litestream litestream ltx /data/taskchampion-sync-server.sqlite3
+```
+
+If the storage can't be reached, Velvet keeps working and Litestream tries again.
+`docker compose logs litestream` shows its errors.
+
+Restore, also on a new machine with the same `docker-compose.yml`,
+`litestream.yml` and `.env`. The second command deletes the data that is there:
+
+```sh
+docker compose stop server litestream
+docker run --rm -v velvet_sync-data:/data alpine \
+  sh -c 'rm -rf /data/* /data/.*-litestream; chown 65532:65532 /data'
+docker compose run --rm --no-deps litestream restore /data/velvet-server.sqlite3
+docker compose run --rm --no-deps litestream restore /data/taskchampion-sync-server.sqlite3
+docker compose up -d
+```
+
+Docker may warn that the volume "was not created by Docker Compose": that is
+fine. To go back further, add `-timestamp 2026-12-31T18:00:00Z` (in UTC) after
+`restore` in both commands. You can go back 7 days; `retention` in
+`litestream.yml` changes that. What is said above about the time after a restore
+goes for this one too.
+
+- Run Litestream for one server only. Two that write to the same place in a
+  bucket spoil the copy.
+- A deleted account stays in the bucket until those 7 days are over.
+
 ### Taskwarrior after a restore
 
 On the computer where Taskwarrior is, with [the CLI](#taskwarrior) signed in to
