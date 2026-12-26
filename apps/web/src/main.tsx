@@ -15,6 +15,9 @@ installTestHook();
 keepDrafts(getEngine);
 // Ask the browser not to evict the tasks under storage pressure. Best effort: the answer and any error are ignored.
 void Promise.resolve(navigator.storage?.persist?.()).catch(() => undefined);
+// The app's own files stay in the browser, so that it opens without the server (offline/sw.js). Not over plain http,
+// where browsers have no service workers.
+if (import.meta.env.PROD) window.addEventListener("load", () => void navigator.serviceWorker?.register("/sw.js").catch(() => undefined));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

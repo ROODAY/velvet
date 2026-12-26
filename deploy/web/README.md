@@ -6,7 +6,8 @@
 - **Port:** `8080` (runs as an unprivileged user).
 - **Environment:** none.
 - **Routes:** `/healthz` returns `200 ok`; `/assets/*` is `immutable` for a year; everything else
-  falls back to `index.html` (`Cache-Control: no-cache`). `.wasm` is `application/wasm`.
+  falls back to `index.html` (`Cache-Control: no-cache`). `.wasm` is `application/wasm`. `/sw.js` is the service
+  worker with which the app opens offline: don't cache it in front of this image.
 - **Headers on every response:** `Content-Security-Policy` (identical to the meta tag in
   `apps/web/index.html`; CI compares them), `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer`. If you change the CSP, change `security-headers.conf` and the meta tag together.

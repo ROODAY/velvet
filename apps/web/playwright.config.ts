@@ -19,7 +19,8 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   reporter: [["list"], ["html", { open: "never" }]],
   // The fixtures set each worker's baseURL (e2e/ports.ts).
-  use: { trace: "retain-on-failure" },
+  // Service workers are blocked: Playwright can't intercept the requests that go through one. offline.spec.ts allows them.
+  use: { trace: "retain-on-failure", serviceWorkers: "block" },
   // Started one after the other, so the first one's build is there for the rest.
   webServer: Array.from({ length: workers }, (_, worker) => ({
     // CI builds the app once for all its runners (VELVET_E2E_PREBUILT=1: serve the dist/ that is there).

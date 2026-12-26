@@ -359,6 +359,11 @@ jobs:
           test "$(header_of http://127.0.0.1:8080/assets/missing.js Content-Security-Policy)" = "$meta_csp"
           case "$(header_of http://127.0.0.1:8080/assets/missing.js Cache-Control)" in *immutable*) echo 'immutable on a 404'; exit 1;; esac
 
+          # The service worker is a script, and browsers look for a new one.
+          case "$(header_of http://127.0.0.1:8080/sw.js Content-Type)" in *javascript*) ;; *) echo 'sw.js is not a script'; exit 1;; esac
+          test "$(header_of http://127.0.0.1:8080/sw.js Cache-Control)" = no-cache
+          test "$(header_of http://127.0.0.1:8080/sw.js Content-Security-Policy)" = "$meta_csp"
+
           # The wasm file is served as application/wasm and cached as immutable.
           wasm="$(docker exec velvet-web sh -c 'cd /usr/share/nginx/html && ls assets/*.wasm')"
           wasm="$(head -n1 <<< "$wasm")"
