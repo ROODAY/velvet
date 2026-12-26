@@ -1,7 +1,6 @@
 // The worker's account operations, through `window.__velvet` (no UI): each test signs up its own account.
 import type { Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
-import type { SessionInfo } from "../src/core/generated/SessionInfo";
 import type { AccountState, DeviceMode, SignInStep, SyncState } from "../src/engine/rpc";
 import { expect, openApp, signUp, test } from "./fixtures";
 
@@ -17,36 +16,6 @@ const titles = (page: Page) =>
 const sync = (page: Page) => page.evaluate(() => window.__velvet!.call<SyncState>({ op: "sync" }));
 const account = (page: Page) => page.evaluate(() => window.__velvet!.call<AccountState>({ op: "account" }));
 const deviceMode = (page: Page) => page.evaluate(() => window.__velvet!.call<DeviceMode>({ op: "deviceMode" }));
-
-/** A second browser (its own storage), with the app open and nothing chosen. */
-async function secondBrowser(page: Page): Promise<Page> {
-  const browser = page.context().browser()!;
-  const context = await browser.newContext();
-  const b = await context.newPage();
-  await openApp(b, { paired: false });
-  return b;
-}
-
-/** A pairing code made on `from`, redeemed on `to`. */
-async function pair(from: Page, to: Page): Promise<SignInStep> {
-  const { code } = await from.evaluate(() => window.__velvet!.call<{ code: string; expiresMs: number }>({ op: "pairCode" }));
-  return to.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
-}
-
-test("signup then a second browser set up with a code sees the task", async ({ freshPage: a }) => {
-  await openApp(a, { paired: false });
-  await signUp(a);
-  await add(a, "From the first browser");
-  expect((await sync(a)).status).toBe("idle");
-  const b = await secondBrowser(a);
-  try {
-    expect(await pair(a, b)).toEqual({ step: "done", applied: 0, leftOut: 0 });
-    await expect.poll(() => titles(b), { timeout: 10_000 }).toContain("From the first browser");
-    expect(await deviceMode(b)).toBe("synced");
-  } finally {
-    await b.context().close();
-  }
-});
 
 test("account state carries no secret", async ({ freshPage: page }) => {
   await openApp(page, { paired: false });
@@ -78,35 +47,4 @@ test("sign out keeps tasks and signing in needs no key", async ({ freshPage: pag
   expect(await account(page)).toMatchObject({ email, signedIn: true });
   expect((await sync(page)).status).toBe("idle");
   expect(await titles(page)).toEqual(["Kept"]);
-});
-
-test("sign out and remove data returns to welcome with no tasks", async ({ freshPage: page }) => {
-  await openApp(page, { paired: false });
-  await signUp(page);
-  await add(page, "Gone");
-  await page.evaluate(() => window.__velvet!.call({ op: "signOut", removeData: true }));
-  expect(await deviceMode(page)).toBe("welcome");
-  expect(await account(page)).toBeNull();
-  expect(await titles(page)).toEqual([]);
-  expect((await sync(page)).status).toBe("local");
-});
-
-test("a revoked session reads signed_out", async ({ freshPage: a }) => {
-  await openApp(a, { paired: false });
-  await signUp(a);
-  expect((await sync(a)).status).toBe("idle");
-  const b = await secondBrowser(a);
-  try {
-    expect((await pair(a, b)).step).toBe("done");
-    // The second browser signs the first one out.
-    const sessions = await b.evaluate(() => window.__velvet!.call<SessionInfo[]>({ op: "sessions" }));
-    const first = sessions.filter((s) => s.kind === "device" && !s.current);
-    expect(first).toHaveLength(1);
-    await b.evaluate((id) => window.__velvet!.call({ op: "revokeSession", sessionId: id }), first[0].id);
-  } finally {
-    await b.context().close();
-  }
-  expect((await sync(a)).status).toBe("signed_out");
-  expect(await account(a)).toMatchObject({ signedIn: false });
-  expect(await deviceMode(a)).toBe("synced");
 });

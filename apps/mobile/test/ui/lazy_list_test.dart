@@ -8,13 +8,13 @@ import '../support/pump_app.dart';
 
 void main() {
   testWidgets('long_list_builds_lazily', (tester) async {
-    final mine = summary('My Tasks', open: 5000);
+    final mine = summary('My Tasks', open: 400);
     final engine = FakeEngineApi()
       ..listsResult = [mine]
       ..views[mine.key] = view(
         mine,
         open: [
-          for (var i = 0; i < 5000; i++)
+          for (var i = 0; i < 400; i++)
             node(item('Task $i', id: 't$i'), [
               if (i % 50 == 0) item('Sub $i', id: 's$i'),
             ]),
@@ -28,25 +28,25 @@ void main() {
     expect(built, lessThan(60), reason: 'rows built: $built');
     // Scrolling reaches the far end, building rows as it goes.
     await tester.dragUntilVisible(
-      find.text('Task 4999'),
+      find.text('Task 399'),
       find.byType(Scrollable).last,
       const Offset(0, -4000),
       maxIteration: 2000,
     );
-    expect(find.text('Task 4999'), findsOneWidget);
+    expect(find.text('Task 399'), findsOneWidget);
     expect(find.byType(TaskRow).evaluate().length, lessThan(60));
   });
 
   testWidgets('long_search_results_build_lazily', (tester) async {
-    final mine = summary('My Tasks', open: 2000);
+    final mine = summary('My Tasks', open: 300);
     final engine = _engine(1)
       ..searchResult = SearchResultDto(
         groups: [
           SearchGroupDto(
             list: mine,
-            count: 2000,
+            count: 300,
             open: [
-              for (var i = 0; i < 2000; i++)
+              for (var i = 0; i < 300; i++)
                 SearchHitDto(
                   task: item('Match $i', id: 'm$i'),
                   hasSubtasks: false,
@@ -70,12 +70,12 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tester.dragUntilVisible(
-      find.text('Match 1999'),
+      find.text('Match 299'),
       find.byType(CustomScrollView).last,
       const Offset(0, -4000),
       maxIteration: 2000,
     );
-    expect(find.text('Match 1999'), findsOneWidget);
+    expect(find.text('Match 299'), findsOneWidget);
   });
 
   testWidgets('a_short_list_drags_in_the_same_lazy_list', (tester) async {

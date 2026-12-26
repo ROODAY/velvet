@@ -602,6 +602,32 @@ test("signing in to a second account asks about this device's tasks", async ({ f
   }
 });
 
+test("adding this device's tasks to a second account that has some keeps both", async ({ freshPage: a }) => {
+  await accountWithTask(a);
+  const b = await secondBrowser(a);
+  try {
+    const second = await signUp(b);
+    await add(b, "From B");
+    await sync(b);
+    await a.evaluate(() => window.__velvet!.call({ op: "signOut", removeData: false }));
+    await a.getByRole("button", { name: "Settings" }).click();
+    const settings = a.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Sign in" }).click();
+    await settings.getByRole("textbox", { name: "Email" }).fill(second.email);
+    await settings.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+    await settings.getByRole("button", { name: "Sign in" }).click();
+    await a.getByRole("button", { name: `Add them to ${second.email}` }).click();
+    await settings.locator("input, textarea").and(settings.getByLabel("Encryption key")).fill(await wordsOf(b, second.password));
+    await settings.getByRole("button", { name: "Continue" }).click();
+    // No second question.
+    await expect.poll(() => account(a)).toMatchObject({ email: second.email, signedIn: true });
+    await sync(b);
+    for (const page of [a, b]) for (const title of ["From A", "From B"]) await expect(exactTitle(page, title)).toBeVisible();
+  } finally {
+    await b.context().close();
+  }
+});
+
 test("a long first download says that it is still at work", async ({ freshPage: a }) => {
   await accountWithTask(a);
   const code = await pairCode(a);
