@@ -20,7 +20,7 @@ import { checkRepeat } from "../dialogs/checkRepeat";
 import { useEngine, useView } from "../state/EngineProvider";
 import { type Draft, editDraft } from "./drafts";
 import { linkProps } from "./LinkLayer";
-import { NO_EDITS, editorOpened } from "./openEditors";
+import { NO_EDITS, draftsChanged, editorOpened } from "./openEditors";
 import { repeatBlocked } from "./repeatBlocked";
 import { repeatLine } from "./repeatText";
 import { DateChip, DeadlineChip } from "./DateChip";
@@ -125,6 +125,7 @@ export function TaskEditor({ initial, isSubtask, starred = false, pick, hasSubta
   // A layout effect: a passive one can lag a frame behind, and a fast Enter after typing would save the old text.
   useLayoutEffect(() => {
     latest.current = { values, base, tagEdits, newTask, onSave, onCancel };
+    draftsChanged();
   });
 
   const finish = (how: SaveHow) => {
@@ -142,7 +143,8 @@ export function TaskEditor({ initial, isSubtask, starred = false, pick, hasSubta
     setSaving(how);
     saved.current = save({ ...v, title }, how, base, initial ? undefined : idOfNew()).then((ok) => {
       isSaved.current = ok;
-      if (!ok) finished.current = false; // keep the editor and the typed text
+      if (ok) draftsChanged(true);
+      else finished.current = false; // keep the editor and the typed text
       setSaving(null);
       return ok;
     });

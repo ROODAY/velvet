@@ -1,6 +1,6 @@
-// What is typed in the open editors when the page goes (a reload, closing it, following a link). A save sent to the
-// worker then can be lost with the page, so it is written to localStorage, which is done at once, and the next page
-// that starts saves it as an ordinary edit.
+// What is typed in the open editors when the page goes (a reload, closing it, following a link, a crash). A save sent to
+// the worker then can be lost with the page, so it is written to localStorage, and another page, open or the next that
+// starts, saves it as an ordinary edit.
 import type { Command } from "../core/generated/Command";
 import type { ListKey } from "../core/generated/ListKey";
 import type { NewTask } from "../core/generated/NewTask";
@@ -10,7 +10,7 @@ import type { EngineClient } from "../engine/client";
 import { type AccountState, type DeviceMode, EngineError } from "../engine/rpc";
 import { listId } from "../lib/listKey";
 import { editPatch } from "./editPatch";
-import { openDrafts } from "./openEditors";
+import { onDraftsChange, openDrafts } from "./openEditors";
 import type { EditorValues } from "./TaskEditor";
 
 /** A new task with its id, so that adding it twice adds one; or what changed in a task (`was`: those values before). */
@@ -21,7 +21,7 @@ type Stored = { v: 1; account: string | null; drafts: Draft[] };
 
 type Calls = Pick<EngineClient, "call">;
 
-/** One key per page that went. */
+/** One key per page. */
 const PREFIX = "velvet.drafts.";
 
 /** What the editor of the task `id` would save; null when nothing changed. */
@@ -80,25 +80,6 @@ export function readDrafts(key: string): Stored | null {
   }
 }
 
-/** Runs `f` while no other page saves or takes back the drafts under `key`. */
-const alone = (key: string, f: () => void | Promise<void>): Promise<void> => (navigator.locks ? navigator.locks.request(key, f) : Promise.resolve(f()));
-
-/** Saves what the pages before this one left. What can't be saved now stays for the next start. */
-export async function saveLeftDrafts(engine: Calls): Promise<void> {
-  const left = keys().flatMap((key) => readDrafts(key) ?? []);
-  if (left.length === 0) return;
-  // An edit may be older than another device's: get that one first, so that `stillFits` sees it.
-  if (left.some((s) => s.drafts.some((d) => "patch" in d))) await engine.call({ op: "sync" }).catch(() => undefined);
-  for (const key of keys()) {
-    await alone(key, async () => {
-      const stored = readDrafts(key);
-      if (stored === null) return;
-      for (const d of stored.drafts) await saveDraft(engine, d);
-      localStorage.removeItem(key);
-    });
-  }
-}
-
 let account: string | null = null;
 
 /** Notes whose tasks are on the device, and removes drafts of another account's, or all when the device was emptied. */
@@ -111,44 +92,136 @@ export async function checkAccount(engine: Calls): Promise<void> {
   }
 }
 
-/** Keeps what is typed in an open editor when the page goes. Call once, at the page's start. */
+/** Runs `f` once the page that wrote the drafts under `key` is gone, and no other page saves them. */
+const alone = (key: string, f: () => Promise<void>): Promise<void> => (navigator.locks ? navigator.locks.request(key, f) : f());
+
+/** The drafts this page already waits for. */
+const waiting = new Set<string>();
+
+/** Saves what the page of `key` left, once it is gone. What can't be saved now stays for the next start. */
+export async function saveLeftDrafts(engine: Calls, key: string): Promise<void> {
+  if (waiting.has(key)) return;
+  waiting.add(key);
+  await alone(key, async () => {
+    waiting.delete(key); // what arrives from here on needs another look
+    const left = readDrafts(key);
+    if (left === null) return;
+    await checkAccount(engine); // the wait may have been long
+    // An edit may be older than another device's: get that one first, so that `stillFits` sees it.
+    if (left.drafts.some((d) => "patch" in d)) await engine.call({ op: "sync" }).catch(() => undefined);
+    for (const d of readDrafts(key)?.drafts ?? []) await saveDraft(engine, d);
+    localStorage.removeItem(key);
+  });
+}
+
+/** The drafts are written at a change, but not again within this time: what changes meanwhile, at its end. */
+const WRITE_MS = 300;
+
+/**
+ * Keeps what is typed in an open editor when the page goes. Call once, at the page's start.
+ *
+ * The page holds the Web Lock named as its key until it goes, however it goes: that tells the others that its drafts
+ * are free to save. So it can write them while the user types, for a page that ends without a `pagehide` (a crash, a
+ * phone that stops a hidden tab, Firefox closing a tab while the computer is busy). Without Web Locks it writes them on
+ * `pagehide` only.
+ */
 export function keepDrafts(getEngine: () => Promise<EngineClient>): void {
-  /** Where this page left its drafts. */
-  let mine: string | null = null;
+  const mine = PREFIX + (crypto.randomUUID?.() ?? Math.random());
+  const failed = (e: unknown) => console.error("couldn't save what was typed before", e);
+  /** Drafts of this page are stored. */
+  let stored = false;
+  let gone = false;
   let reloading = false;
-  window.addEventListener("pagehide", () => {
+  /** Lets go of the lock; null while this page doesn't have it. */
+  let release: (() => void) | null = null;
+  /** It wrote less than `WRITE_MS` ago; and something changed since. */
+  let recent = false;
+  let changed = false;
+
+  const write = () => {
+    changed = false;
     if (reloading) return;
     try {
       const drafts = openDrafts();
-      if (drafts.length === 0) return;
-      const key = PREFIX + crypto.randomUUID();
-      localStorage.setItem(key, JSON.stringify({ v: 1, account, drafts } satisfies Stored));
-      mine = key;
+      if (drafts.length > 0) {
+        localStorage.setItem(mine, JSON.stringify({ v: 1, account, drafts } satisfies Stored));
+        stored = true;
+      } else if (stored) {
+        localStorage.removeItem(mine);
+        stored = false;
+      }
     } catch (e) {
       console.error("couldn't keep what was typed", e);
     }
+  };
+  const writeSoon = () => {
+    changed = true;
+    if (recent) return;
+    write();
+    recent = true;
+    setTimeout(() => {
+      recent = false;
+      if (changed) writeSoon();
+    }, WRITE_MS);
+  };
+  /** Another page saved this one's drafts, or does it now: start again with them. */
+  const reload = () => {
+    reloading = true;
+    location.reload();
+  };
+  const hold = () => {
+    navigator.locks
+      ?.request(mine, { ifAvailable: stored }, (lock) => {
+        if (gone) return;
+        if (stored && (lock === null || localStorage.getItem(mine) === null)) return reload();
+        return new Promise<void>((resolve) => {
+          release = resolve;
+          write();
+        });
+      })
+      .catch(failed);
+  };
+
+  onDraftsChange((now) => {
+    if (release === null) return;
+    // What was saved or discarded goes at once: it must not come back.
+    if (now || openDrafts().length === 0) write();
+    else writeSoon();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (release !== null && document.visibilityState === "hidden") write();
+  });
+  window.addEventListener("pagehide", () => {
+    write();
+    gone = true;
+    release?.(); // the page may live on in the back/forward cache, which a held lock could keep it out of
+    release = null;
   });
   // Back from the back/forward cache, the editors still open: they save as usual, unless another page did it meanwhile.
   window.addEventListener("pageshow", () => {
-    const key = mine;
-    if (key === null) return;
-    mine = null;
-    void alone(key, () => {
-      if (localStorage.getItem(key) === null) {
-        reloading = true;
-        location.reload();
-      } else localStorage.removeItem(key);
-    });
+    if (!gone) return;
+    gone = false;
+    if (navigator.locks) hold();
+    else if (stored) {
+      if (localStorage.getItem(mine) === null) return reload();
+      localStorage.removeItem(mine);
+      stored = false;
+    }
   });
+  hold();
 
-  const failed = (e: unknown) => console.error("couldn't save what was typed before", e);
   getEngine().then(
     (engine) => {
+      const save = (key: string) => void saveLeftDrafts(engine, key).catch(failed);
       engine.on((e) => {
         if (e.type === "sync" && e.state.status !== "syncing") checkAccount(engine).catch(failed);
       });
+      // Another page's drafts, also those that arrive only after it went.
+      window.addEventListener("storage", (e) => {
+        if (e.key?.startsWith(PREFIX) && e.key !== mine && e.newValue !== null) save(e.key);
+      });
       checkAccount(engine)
-        .then(() => saveLeftDrafts(engine))
+        .then(() => keys().filter((key) => key !== mine).forEach(save))
         .catch(failed);
     },
     () => undefined, // the page says so

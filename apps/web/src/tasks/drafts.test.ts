@@ -6,7 +6,7 @@ import type { TaskItem } from "../core/generated/TaskItem";
 import type { EngineClient } from "../engine/client";
 import { EngineError, type RequestBody } from "../engine/rpc";
 import { type Draft, checkAccount, editDraft, keepDrafts, readDrafts, saveDraft, saveLeftDrafts, stillFits } from "./drafts";
-import { editorOpened } from "./openEditors";
+import { draftsChanged, editorOpened } from "./openEditors";
 import type { EditorValues } from "./TaskEditor";
 
 const base: EditorValues = { title: "Before", details: "", when: null, deadline: null, repeat: null, nag: null, list: "MyTasks", starred: false, priority: null, tags: ["a"] };
@@ -109,30 +109,36 @@ describe("saveLeftDrafts", () => {
     store([{ id: "n", task: newTask }]);
     store([{ id: "m", task: newTask }], null, "velvet.drafts.two");
     const e = engine();
-    await saveLeftDrafts(e);
-    await saveLeftDrafts(e);
+    for (const key of [KEY, "velvet.drafts.two", KEY]) await saveLeftDrafts(e, key);
     expect(e.ran.map((r) => r.taskId)).toEqual(["n", "m"]);
     expect(Object.keys(localStorage)).toEqual([]);
   });
   it("syncs before an edit of a task, not before an add", async () => {
     store([{ id: "n", task: newTask }]);
     const add = engine();
-    await saveLeftDrafts(add);
-    expect(add.ops).toEqual(["exec"]);
+    await saveLeftDrafts(add, KEY);
+    expect(add.ops).toEqual(["deviceMode", "account", "exec"]);
     store([{ id: "x", patch: { title: "Typed" }, was: { title: "Before" } }]);
     const edit = engine();
-    await saveLeftDrafts(edit);
-    expect(edit.ops).toEqual(["sync", "task", "exec"]);
+    await saveLeftDrafts(edit, KEY);
+    expect(edit.ops).toEqual(["deviceMode", "account", "sync", "task", "exec"]);
+  });
+  it("drops another account's, also when the account changed since the start", async () => {
+    store([{ id: "n", task: newTask }], "https://s/sync a@example.test");
+    const e = engine({ account: { server: "https://s/sync", email: "b@example.test" } });
+    await saveLeftDrafts(e, KEY);
+    expect(e.ran).toEqual([]);
+    expect(Object.keys(localStorage)).toEqual([]);
   });
   it("keeps drafts that can't be saved now", async () => {
     store([{ id: "n", task: newTask }]);
-    await expect(saveLeftDrafts(engine({ refuse: () => "update_required" }))).rejects.toThrow();
+    await expect(saveLeftDrafts(engine({ refuse: () => "update_required" }), KEY)).rejects.toThrow();
     expect(readDrafts(KEY)?.drafts).toHaveLength(1);
   });
   it.each(["{not json", "null", "[]", '{"v":2,"drafts":[]}', '{"v":1}'])("ignores %s", async (raw) => {
     localStorage.setItem(KEY, raw);
     const e = engine();
-    await saveLeftDrafts(e);
+    await saveLeftDrafts(e, KEY);
     expect(e.ops).toEqual([]);
   });
 });
@@ -156,21 +162,184 @@ describe("checkAccount", () => {
   });
 });
 
-it("a page that can't store its drafts goes, and comes back, as usual", () => {
-  const on: Record<string, () => void> = {};
+/** Web Locks: one holder per name, the others wait in order. */
+function fakeLocks() {
+  const held = new Map<string, Promise<unknown>>();
+  const request = async (name: string, a: unknown, b?: unknown) => {
+    const f = (b ?? a) as (lock: object | null) => unknown;
+    if (b !== undefined && (a as LockOptions).ifAvailable && held.has(name)) return f(null);
+    const before = held.get(name);
+    const mine = (async () => {
+      await before;
+      return f({ name });
+    })();
+    const done = mine.then(
+      () => undefined,
+      () => undefined,
+    );
+    held.set(name, done);
+    void done.then(() => held.get(name) === done && held.delete(name));
+    return mine;
+  };
+  return { locks: { request }, held };
+}
+
+describe("keepDrafts", () => {
+  type Handler = (e?: object) => void;
+  let on: Record<string, Handler>;
+  let draft: Draft | null;
+  let close: () => void;
   const reload = vi.fn();
-  vi.stubGlobal("window", { addEventListener: (name: string, f: () => void) => (on[name] = f) });
-  vi.stubGlobal("location", { reload });
-  Object.defineProperty(localStorage, "setItem", {
-    value: () => {
-      throw new Error("QuotaExceededError");
-    },
+  const type = (title: string) => {
+    draft = title === "" ? null : { id: "n", task: { ...newTask, title } };
+    draftsChanged();
+  };
+  const stored = () => Object.keys(localStorage).map((k) => (readDrafts(k)?.drafts[0] as { task: NewTask }).task.title);
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+  /** A page with an open editor. */
+  async function page(e?: ReturnType<typeof engine>) {
+    keepDrafts(() => (e ? Promise.resolve({ ...e, on: () => () => undefined } as unknown as EngineClient) : new Promise(() => undefined)));
+    await settle();
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    on = {};
+    draft = null;
+    reload.mockClear();
+    vi.stubGlobal("window", { addEventListener: (name: string, f: Handler) => (on[name] = f) });
+    vi.stubGlobal("document", { visibilityState: "visible", addEventListener: (name: string, f: Handler) => (on[name] = f) });
+    vi.stubGlobal("location", { reload });
+    vi.stubGlobal("navigator", fakeLocks());
+    close = editorOpened({ leave: () => Promise.resolve(true), draft: () => draft, tagEdits: () => ({ added: [], removed: [] }), setTagEdits: () => undefined });
   });
-  const closed = editorOpened({ leave: () => Promise.resolve(true), draft: () => ({ id: "n", task: newTask }), tagEdits: () => ({ added: [], removed: [] }), setTagEdits: () => undefined });
-  keepDrafts(() => new Promise(() => undefined));
-  on.pagehide!();
-  on.pageshow!();
-  closed();
-  expect(console.error).toHaveBeenCalledOnce();
-  expect(reload).not.toHaveBeenCalled();
+  afterEach(() => {
+    close();
+    vi.useRealTimers();
+  });
+
+  it("writes what is typed at once, then every moment", async () => {
+    await page();
+    const setItem = vi.spyOn(localStorage, "setItem");
+    type("T");
+    expect(stored()).toEqual(["T"]);
+    type("Ty");
+    type("Typ");
+    expect(stored()).toEqual(["T"]);
+    vi.advanceTimersByTime(300);
+    expect(stored()).toEqual(["Typ"]);
+    vi.advanceTimersByTime(3000);
+    expect(setItem).toHaveBeenCalledTimes(2);
+  });
+  it("writes the last change when the page is hidden", async () => {
+    await page();
+    type("T");
+    type("Ty");
+    vi.stubGlobal("document", { visibilityState: "hidden" });
+    on.visibilitychange!();
+    expect(stored()).toEqual(["Ty"]);
+  });
+  it("removes at once what was saved, discarded or emptied", async () => {
+    await page();
+    type("T");
+    type("Ty");
+    type("");
+    expect(stored()).toEqual([]);
+    type("T");
+    draft = null; // saved
+    draftsChanged(true);
+    expect(stored()).toEqual([]);
+    type("T");
+    close();
+    expect(stored()).toEqual([]);
+    vi.advanceTimersByTime(3000);
+    expect(stored()).toEqual([]);
+  });
+  it("another page saves a live page's drafts only once it is gone", async () => {
+    await page();
+    type("Typed");
+    const key = Object.keys(localStorage)[0]!;
+    const other = engine();
+    const saved = saveLeftDrafts(other, key);
+    void saveLeftDrafts(other, key);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(other.ops).toEqual([]);
+    type("Typed more");
+    on.pagehide!();
+    await saved;
+    expect(other.ran).toMatchObject([{ command: { AddTask: { title: "Typed more" } }, taskId: "n" }]);
+    expect(stored()).toEqual([]);
+  });
+  it("saves drafts that arrive only after their page went, not its own", async () => {
+    const e = engine();
+    await page(e);
+    store([{ id: "m", task: newTask }]);
+    on.storage!({ key: KEY, newValue: "{}" });
+    await settle();
+    expect(e.ran).toMatchObject([{ taskId: "m" }]);
+    type("Mine");
+    on.storage!({ key: Object.keys(localStorage)[0], newValue: "{}" });
+    on.pagehide!();
+    await settle();
+    expect(stored()).toEqual(["Mine"]);
+  });
+  it("back from the back/forward cache it goes on", async () => {
+    await page();
+    type("Typed");
+    on.pagehide!();
+    await settle();
+    on.pageshow!();
+    await settle();
+    expect(reload).not.toHaveBeenCalled();
+    type("Typed more");
+    vi.advanceTimersByTime(300);
+    expect(stored()).toEqual(["Typed more"]);
+    type("");
+    expect(stored()).toEqual([]);
+  });
+  it("back from the back/forward cache it starts again when another page saved its drafts, or does it now", async () => {
+    const nav = fakeLocks();
+    vi.stubGlobal("navigator", nav);
+    await page();
+    type("Typed");
+    const key = Object.keys(localStorage)[0]!;
+    on.pagehide!();
+    await settle();
+    let done = () => {};
+    void nav.locks.request(key, () => new Promise<void>((r) => (done = r)));
+    on.pageshow!();
+    await settle();
+    expect(reload).toHaveBeenCalledTimes(1);
+    done();
+  });
+  it("without Web Locks it writes only when the page goes", async () => {
+    vi.stubGlobal("navigator", {});
+    await page();
+    type("Typed");
+    vi.advanceTimersByTime(3000);
+    expect(stored()).toEqual([]);
+    on.pagehide!();
+    expect(stored()).toEqual(["Typed"]);
+    on.pageshow!();
+    expect(stored()).toEqual([]);
+    on.pagehide!();
+    localStorage.removeItem(Object.keys(localStorage)[0]!);
+    on.pageshow!();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+  it("goes on when nothing can be stored", async () => {
+    Object.defineProperty(localStorage, "setItem", {
+      value: () => {
+        throw new Error("QuotaExceededError");
+      },
+    });
+    await page();
+    type("Typed");
+    on.pagehide!();
+    await settle();
+    on.pageshow!();
+    await settle();
+    expect(console.error).toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
 });
