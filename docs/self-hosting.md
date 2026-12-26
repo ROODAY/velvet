@@ -635,7 +635,12 @@ The stack only needs two routes on one origin, so any proxy works:
   [`deploy/server/README.md`](../deploy/server/README.md#the-prefix)), with
   response buffering and read timeouts off for `/sync/push/events` (see
   [Instant sync](#instant-sync));
-- everything else → velvet-web on port 8080.
+- everything else → velvet-web on port 8080. Don't let the proxy or a CDN cache
+  `/` and `/sw.js` (velvet-web sends `Cache-Control: no-cache`): browsers find
+  new versions of the web app there.
+
+After the first visit the web app also opens while your server is down. The
+browser then shows the version it stored. That needs HTTPS (or `localhost`).
 
 Set `TRUST_FORWARDED=true` on the server only when the proxy sets
 `X-Forwarded-For`, so rate limits see the real client address. Keep

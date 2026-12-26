@@ -1,10 +1,12 @@
 import react from "@vitejs/plugin-react";
 import license from "rollup-plugin-license";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { offlineFiles } from "./src/offline/files.ts";
 
 const port = process.env.VELVET_SYNC_PORT ?? "8080";
 const target = process.env.VELVET_SYNC_TARGET ?? `http://127.0.0.1:${port}`;
@@ -38,11 +40,27 @@ const devCsp: Plugin = {
       .replace("connect-src 'self'", "connect-src 'self' ws:"),
 };
 
+// Writes sw.js, with this build's files.
+const serviceWorker: Plugin = {
+  name: "velvet-service-worker",
+  apply: "build",
+  enforce: "post",
+  generateBundle(_, bundle) {
+    const page = bundle["index.html"];
+    if (page?.type !== "asset") this.error("no index.html to make sw.js for");
+    const files = JSON.stringify(offlineFiles(Object.keys(bundle)));
+    const build = createHash("sha256").update(page.source).update(files).digest("hex").slice(0, 12);
+    const source = readFileSync(path.join(import.meta.dirname, "src/offline/sw.js"), "utf8").replace("__BUILD__", build).replace('["__FILES__"]', files);
+    this.emitFile({ type: "asset", fileName: "sw.js", source });
+  },
+};
+
 export default defineConfig({
   define: { __VELVET_VERSION__: JSON.stringify(version), __VELVET_COMMIT__: JSON.stringify(commit()) },
   plugins: [
     react(),
     devCsp,
+    serviceWorker,
     // Third-party JavaScript notices for the bundle, served next to the app (linked from Settings > About).
     {
       ...license({

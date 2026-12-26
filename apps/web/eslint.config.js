@@ -10,5 +10,6 @@ export default tseslint.config(
   { ...reactHooks.configs.flat.recommended, files: ["src/**/*.{ts,tsx}"] },
   { files: ["src/**/*.{ts,tsx}"], languageOptions: { globals: globals.browser } },
   { files: ["src/engine/worker.ts"], languageOptions: { globals: globals.worker } },
+  { files: ["src/offline/sw.js"], languageOptions: { globals: globals.serviceworker } },
   { files: ["*.ts", "e2e/**/*.ts"], languageOptions: { globals: globals.node } },
 );

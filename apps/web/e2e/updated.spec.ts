@@ -1,22 +1,8 @@
 // A deploy while a tab is open: the old tab and a new one would each run an engine of their own, and neither would show
 // what the other changes. The old one gives way (src/app/updated.ts).
-import type { BrowserContext, Page } from "@playwright/test";
-import { type Deploys, serveDeploys } from "./deploys";
-import { expect, openApp, test as base } from "./fixtures";
-
-const test = base.extend<{ deploys: Deploys; context: BrowserContext }>({
-  // eslint-disable-next-line no-empty-pattern
-  deploys: async ({}, use) => {
-    const deploys = await serveDeploys();
-    await use(deploys);
-    await deploys.stop();
-  },
-  context: async ({ browser, deploys }, use) => {
-    const context = await browser.newContext({ baseURL: deploys.url });
-    await use(context);
-    await context.close();
-  },
-});
+import type { Page } from "@playwright/test";
+import { test } from "./deploys";
+import { expect, openApp } from "./fixtures";
 
 /** The build a page runs, as deploys.ts names them. */
 const buildOf = (page: Page) => page.evaluate(() => /-([bc])\.js$/.exec(document.querySelector<HTMLScriptElement>("script[src*='/assets/index-']")!.src)?.[1] ?? "a");

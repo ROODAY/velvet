@@ -12,7 +12,7 @@ export default defineConfig({
   workers: 1,
   reporter: [["list"]],
   timeout: 120_000,
-  use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${port}` },
+  use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${port}`, serviceWorkers: "block" },
   webServer: {
     command: `npm run build && npm run preview -- --port ${port} --strictPort`,
     // The e2e build: it installs the test hook the capture seeds data through.
