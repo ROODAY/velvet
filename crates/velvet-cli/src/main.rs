@@ -351,8 +351,16 @@ enum Cmd {
     /// Print every record as a Velvet backup, or with `--taskwarrior` the
     /// tasks in `task export` format (without `id` and `urgency`).
     Export {
+        /// Write to this new file instead. Safer than `>`: Windows PowerShell
+        /// garbles what it redirects.
+        file: Option<PathBuf>,
         #[arg(long)]
         taskwarrior: bool,
+    },
+    /// Bring a `velvet export` backup back into an empty device that isn't
+    /// signed in.
+    Restore {
+        file: PathBuf,
     },
     /// Add the tasks of a `task export` file that are not here yet; tasks
     /// already here are left as they are.
@@ -571,6 +579,14 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Writes `text` to a file that isn't there yet.
+fn write_new(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create_new(file)?;
+    writeln!(f, "{text}")?;
+    f.sync_all()
 }
 
 async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result<()> {
@@ -1061,16 +1077,41 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 other => bail!("unexpected output: {other:?}"),
             }
         }
-        Cmd::Export { taskwarrior } => {
+        Cmd::Export { file, taskwarrior } => {
             let cmd = if taskwarrior {
                 Command::ExportTaskwarrior
             } else {
                 Command::ExportJson
             };
             match exec(cmd).await? {
-                CommandOutput::Export(s) => println!("{s}"),
+                CommandOutput::Export(s) => match file {
+                    Some(file) => write_new(&file, &s)
+                        .with_context(|| format!("cannot write {}", file.display()))?,
+                    None => println!("{s}"),
+                },
                 other => bail!("unexpected output: {other:?}"),
             }
+        }
+        Cmd::Restore { file } => {
+            let account = [
+                files::SESSION_FILE,
+                files::ACCOUNT_FILE,
+                files::LAST_CLIENT_FILE,
+                files::LAST_ACCOUNT_FILE,
+            ];
+            if account.iter().any(|f| dir.join(f).exists()) {
+                bail!("this device has an account: restore needs an empty device");
+            }
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("cannot read {}", file.display()))?;
+            let done = engine.restore_backup(text).await?;
+            if json {
+                return print_json(&done);
+            }
+            println!(
+                "restored: {} tasks, {} lists, {} deleted tasks",
+                done.tasks, done.lists, done.deleted_tasks
+            );
         }
         Cmd::ImportTaskwarrior { file, yes } => {
             let text = std::fs::read_to_string(&file)

@@ -46,7 +46,9 @@ pub(crate) struct Seen {
     /// Set for a sync that takes an account's data in place of this device's
     /// settings (see [`TapTxn::drop_settings`]).
     pub(crate) drops_settings: AtomicBool,
-    /// That sync was refused: there was more here than the settings.
+    /// Set for a commit that restores a backup in place of the settings.
+    pub(crate) restores: AtomicBool,
+    /// That sync or commit was refused: there was more here than the settings.
     pub(crate) holds_more: AtomicBool,
     /// Set for a sync that takes an account's data in place of all this device
     /// has (see [`TapTxn::drop_all`]).
@@ -109,7 +111,7 @@ impl<S: Storage> Tap<S> {
 impl<S: Storage> Storage for Tap<S> {
     async fn txn<'a>(&'a mut self) -> TcResult<Box<dyn StorageTxn + Send + 'a>> {
         let inner = self.inner.txn().await?;
-        Ok(Box::new(TapTxn {
+        let mut txn = TapTxn {
             inner,
             want: self.want.clone(),
             seen: self.seen.clone(),
@@ -121,7 +123,12 @@ impl<S: Storage> Storage for Tap<S> {
             versions: Vec::new(),
             entry: None,
             dropped_all: false,
-        }))
+        };
+        // Before the commit writes anything, and with other processes locked out.
+        if self.seen.restores.swap(false, Ordering::Relaxed) {
+            txn.drop_settings().await?;
+        }
+        Ok(Box::new(txn))
     }
 }
 

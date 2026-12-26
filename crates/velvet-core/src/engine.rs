@@ -3,6 +3,7 @@
 //! snapshots that readers clone without ever waiting on the owner.
 
 use crate::error::{Result, VelvetError};
+use crate::export::Restored;
 use crate::index::Index;
 use crate::join::{JoinCheck, JoinMode, RemoteSummary};
 use crate::model::{ImportReport, ListKey, MoveTo, NewTask, SortMode, TaskId, TaskPatch};
@@ -148,6 +149,8 @@ enum Msg {
     SetTz(Tz, oneshot::Sender<Result<()>>),
     /// [`Engine::clear`].
     Clear(oneshot::Sender<Result<()>>),
+    /// [`Engine::restore_backup`].
+    Restore(String, oneshot::Sender<Result<Restored>>),
     /// [`Engine::upload_to_server`].
     Upload(SyncConfig, oneshot::Sender<Result<SyncOutcome>>),
     /// Probes the key and counts both sides (see [`Engine::check_join`]).
@@ -244,6 +247,17 @@ impl Engine {
         let (tx, rx) = oneshot::channel();
         self.tx
             .unbounded_send(Msg::Exec(cmd, tx))
+            .map_err(|_| stopped())?;
+        rx.await.map_err(|_| stopped())?
+    }
+
+    /// Brings back an [`Command::ExportJson`] backup, into a device that holds
+    /// no tasks or lists and never synced. Anything else is `InvalidInput`,
+    /// with nothing changed.
+    pub async fn restore_backup(&self, json: String) -> Result<Restored> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .unbounded_send(Msg::Restore(json, tx))
             .map_err(|_| stopped())?;
         rx.await.map_err(|_| stopped())?
     }
@@ -679,6 +693,11 @@ async fn owner_loop<S, F, Fut, C, CFut>(
             }
             Msg::Exec(cmd, reply) => {
                 let out = run_command(&mut store, cmd).await;
+                publish(&store, false);
+                let _ = reply.send(out);
+            }
+            Msg::Restore(json, reply) => {
+                let out = store.restore_backup(&json).await;
                 publish(&store, false);
                 let _ = reply.send(out);
             }

@@ -335,7 +335,7 @@ struct When {
 
 /// So many nanoseconds after a whole second is a record's `modified`, sent for
 /// want of the time itself.
-const GUESS: u32 = 1;
+pub(crate) const GUESS: u32 = 1;
 
 /// The time of an operation.
 fn time_of(timestamp: DateTime<Utc>) -> When {

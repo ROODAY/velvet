@@ -1132,7 +1132,7 @@ const DEVICE_ONLY: &str = "This needs this device's own session (`velvet login`)
 const PAIR_WARNING: &str = "Anyone with this code can sign in as you and read your tasks for the next 10 minutes. Don't share it or screenshot it.";
 const BARE_KEY: &str =
     "Use `velvet login` with a key, or paste a pairing code from another device's Settings.";
-const EXPORT_FIRST: &str = "Export your tasks first: `velvet export > tasks.json`.";
+const EXPORT_FIRST: &str = "Export your tasks first: `velvet export tasks.json`.";
 const PAIR_SCOPE: &str = "A token with `pair` can set up devices, which is as strong as a device.";
 const ROTATE_EXPLAIN: &str = "Replacing the encryption key protects future data only: anyone who synced with the old key keeps what they have. Your other devices are signed out, and each needs the new key to sign in again.";
 /// The scopes a token can have (`deploy/server/README.md`).
