@@ -18,10 +18,20 @@ type OpenEditor = {
 /** The task editors on the page. */
 const open = new Set<OpenEditor>();
 
+let changed: (now: boolean) => void = () => undefined;
+
+/** Calls `f` when what the open editors hold unsaved may have changed; `now`: some of it was saved or discarded. */
+export const onDraftsChange = (f: (now: boolean) => void) => void (changed = f);
+
+export const draftsChanged = (now = false) => changed(now);
+
 /** Call when an editor opens; the result, when it is gone. */
 export function editorOpened(editor: OpenEditor): () => void {
   open.add(editor);
-  return () => void open.delete(editor);
+  return () => {
+    open.delete(editor);
+    draftsChanged(true);
+  };
 }
 
 /** Saves and closes every open editor. False when a save failed: that editor stays open, with what was typed. */
