@@ -198,6 +198,8 @@ jobs:
         env:
           # As playwright.config.ts: the worker honours the tests' clock.
           VITE_E2E: "1"
+          # As deploy/web/Dockerfile: the tests run the wasm as it ships.
+          CARGO_PROFILE_RELEASE_STRIP: "true"
           CC_wasm32_unknown_unknown: clang
           AR_wasm32_unknown_unknown: llvm-ar
       # A tar keeps the executable bits.
