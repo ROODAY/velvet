@@ -293,6 +293,46 @@ test("an editor saved or cancelled leaves nothing, also when the page ends right
   expect(await titles(page)).toEqual(["Saved"]);
 });
 
+for (const how of ["reload", "close", "crash"] as const) {
+  test(`what is typed in the Create dialog is saved after a ${how}`, async ({ freshPage: page }) => {
+    if (how === "crash") await noPagehide(page);
+    await openApp(page);
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await page.getByRole("textbox", { name: "Title" }).fill("Typed");
+    await page.getByRole("textbox", { name: "Description" }).fill("More");
+    await page.getByRole("checkbox", { name: "All day" }).check();
+    await expect.poll(() => drafts(page)).toBe(1);
+    await page.waitForTimeout(400); // what changed last is written a little later
+    page = await go(page, how === "crash" ? "close" : how);
+    await openApp(page);
+    await expect(titleOf(page, /^Typed$/)).toHaveCount(1);
+    await expect(row(card(page), "Typed")).toContainText("More");
+    await expect.poll(() => drafts(page)).toBe(0);
+    expect(await titles(page)).toEqual(["Typed"]);
+  });
+}
+
+test("the Create dialog saved or closed leaves nothing, also when the page ends right after", async ({ freshPage: page }) => {
+  await noPagehide(page);
+  await openApp(page);
+  const open = async (title: string) => {
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await page.getByRole("textbox", { name: "Title" }).fill(title);
+    await expect.poll(() => drafts(page)).toBe(1);
+  };
+  await open("Saved");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => drafts(page), { intervals: [20] }).toBe(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await open("Closed");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.poll(() => drafts(page), { intervals: [20] }).toBe(0);
+  page = await go(page, "close");
+  await openApp(page);
+  expect(await drafts(page)).toBe(0);
+  expect(await titles(page)).toEqual(["Saved"]);
+});
+
 test("an open tab saves what one that is closed left", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Before");
