@@ -1600,6 +1600,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn adding_to_a_list_with_a_long_key_changes_no_other_task() {
+        let mut s = mem_store(TZ).await;
+        let old = s.add_task(new("old")).await.unwrap();
+        // What earlier versions gave the 1,000th task added at the top.
+        let long = format!("{}1", "0".repeat(200));
+        let prev = s.live_task(old).unwrap();
+        let mut rec = prev.clone();
+        rec.order = Some(long.clone());
+        let mut ops = s.begin();
+        s.put(&mut ops, &prev, &rec).await.unwrap();
+        s.commit(ops).await.unwrap();
+        let before = s.index().task(old).unwrap().clone();
+        let mut newest = old;
+        for n in 0..50 {
+            newest = s.add_task(new(&format!("t{n}"))).await.unwrap();
+        }
+        assert_eq!(*s.index().task(old).unwrap(), before);
+        let titles = open_titles(&s, &ListKey::MyTasks);
+        assert_eq!((titles[0].as_str(), titles[50].as_str()), ("t49", "old"));
+        let key = s.index().task(newest).unwrap().order.clone().unwrap();
+        assert!(key.len() <= long.len() + 3, "{key}");
+    }
+
+    #[tokio::test]
     async fn move_backfills_orders_of_unordered_siblings() {
         let mut s = mem_store(TZ).await;
         let a = s.add_task(new("a")).await.unwrap();
