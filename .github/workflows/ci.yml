@@ -840,12 +840,12 @@ jobs:
       # tests, it can't slow them down or take their disk space.
       - name: Build the release app for its downloads (main only, on a cache miss)
         id: release-downloads
-        if: github.ref == 'refs/heads/main' && matrix.shard == '1 5' && steps.android.outputs.gradle-cache-hit != 'true'
+        if: matrix.shard == '1 5' && steps.android.outputs.gradle-cache-hit != 'true'
         continue-on-error: true
         run: flutter build apk --release --target-platform android-x64
         working-directory: apps/mobile
       - name: Save the Gradle cache (main only)
-        if: steps.release-downloads.outcome == 'success'
+        if: github.ref == 'refs/heads/main' && steps.release-downloads.outcome == 'success'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
